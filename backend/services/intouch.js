@@ -284,3 +284,119 @@ export async function sendIntouchSms(recipient, payload = {}, options = {}) {
     response: resJson || resText
   };
 }
+
+/**
+ * Masks a phone number for privacy-safe audit logs and UI confirmations (e.g., 078***082).
+ * @param {string} phone
+ * @returns {string}
+ */
+export function maskPhoneNumber(phone) {
+  if (typeof phone !== 'string') return '';
+  const cleaned = phone.replace(/[\s\-\(\)\.]/g, '').trim();
+  if (cleaned.length <= 6) return '***';
+  return `${cleaned.slice(0, Math.min(4, cleaned.length - 3))}***${cleaned.slice(-3)}`;
+}
+
+/**
+ * Sends a custom patient follow-up SMS via InTouch SMS (Rwanda) once a dissatisfied
+ * feedback case has been discussed by hospital staff / committee.
+ *
+ * @param {string} rawPhone Patient phone number (07... or +250...)
+ * @param {string} rawMessage Final approved follow-up message text
+ * @param {object} [options] Optional env overrides or fetch mock
+ * @returns {Promise<{ ok: boolean, messageId: string, dryRun: boolean, provider: string, recipient: string, text: string }>}
+ */
+export async function sendPatientFollowUpSms(rawPhone, rawMessage, options = {}) {
+  const isDryRun = options.dryRun !== undefined
+    ? Boolean(options.dryRun)
+    : (process.env.ALERTS_DRY_RUN !== 'false' && process.env.ALERTS_DRY_RUN !== '0');
+
+  if (!isValidIntouchPhone(rawPhone)) {
+    throw new Error(`Invalid patient phone number for InTouch SMS: ${rawPhone || 'missing'}`);
+  }
+
+  const messageText = sanitizeGsmText(String(rawMessage || '')).slice(0, 480);
+  if (!messageText) {
+    throw new Error('Follow-up SMS message text cannot be empty.');
+  }
+
+  const formattedPhone = formatIntouchRecipient(rawPhone);
+
+  if (isDryRun) {
+    const mockId = `mock_followup_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    console.log(`[PATIENT FOLLOW-UP SMS DRY RUN] To: ${maskPhoneNumber(formattedPhone)} | Text: "${messageText}"`);
+    return {
+      ok: true,
+      messageId: mockId,
+      dryRun: true,
+      provider: 'intouch',
+      recipient: formattedPhone,
+      text: messageText
+    };
+  }
+
+  const username = options.username || process.env.INTOUCH_SMS_USERNAME;
+  const password = options.password || process.env.INTOUCH_SMS_PASSWORD;
+  const sender = options.sender || process.env.INTOUCH_SMS_SENDER || 'InTouch';
+  const baseUrl = options.baseUrl || process.env.BETTER_AUTH_URL || 'https://dmc.rw';
+  const dlrurl = options.dlrurl || process.env.INTOUCH_DLR_URL || `${baseUrl.replace(/\/+$/, '')}/webhooks/intouch`;
+
+  if (!username || !password) {
+    throw new Error('InTouch SMS credentials (INTOUCH_SMS_USERNAME, INTOUCH_SMS_PASSWORD) not configured.');
+  }
+
+  const fetchFn = options.fetchImpl || fetch;
+  const authHeader = 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64');
+
+  const formData = new URLSearchParams();
+  formData.append('recipients', formattedPhone);
+  formData.append('message', messageText);
+  formData.append('sender', sender);
+  if (dlrurl) formData.append('dlrurl', dlrurl);
+
+  const url = options.apiUrl || 'https://www.intouchsms.co.rw/api/sendsms/.json';
+
+  const res = await fetchFn(url, {
+    method: 'POST',
+    headers: {
+      Authorization: authHeader,
+      'Content-Type': 'application/x-www-form-urlencoded'
+    },
+    body: formData.toString(),
+    signal: AbortSignal.timeout(options.timeoutMs || 25000)
+  });
+
+  const resText = await res.text().catch(() => '');
+  let resJson = null;
+  try {
+    resJson = JSON.parse(resText);
+  } catch {
+    // text fallback
+  }
+
+  if (!res.ok) {
+    throw new Error(`InTouch SMS API HTTP ${res.status}: ${resText.slice(0, 200)}`);
+  }
+
+  if (resJson && resJson.success === false) {
+    const errorDetail = resJson.response?.[0]?.errors?.error || resJson.response?.[0]?.errors?.action || resJson.message || resText;
+    throw new Error(`InTouch SMS API error: ${errorDetail}`);
+  }
+
+  const messageId =
+    resJson?.details?.[0]?.messageid ||
+    resJson?.messageid ||
+    resJson?.id ||
+    resJson?.details?.messageid ||
+    `intouch_followup_${Date.now()}`;
+
+  return {
+    ok: true,
+    messageId: String(messageId),
+    dryRun: false,
+    provider: 'intouch',
+    recipient: formattedPhone,
+    text: messageText,
+    response: resJson || resText
+  };
+}

@@ -1359,6 +1359,235 @@ test('cold-start resilience pre-warms /api/health on load and retries transient 
   assert.equal(vm.runInContext('globalThis.__waking', context), 1);
 });
 
+test('dissatisfied submission shows optional patient follow-up phone card in EN/FR/RW and saves number', async () => {
+  const storage = new Map();
+  let phonePayload = null;
+  const mockFetch = async (url, options = {}) => {
+    const pathname = new URL(url, 'http://localhost').pathname;
+    if (pathname === '/api/submit') {
+      return {
+        ok: true,
+        status: 201,
+        async json() {
+          return {
+            ok: true,
+            reviewEligible: false,
+            needsFollowUp: true,
+            feedbackId: '11111111-1111-4111-8111-111111111111',
+            followUpToken: 'a'.repeat(64)
+          };
+        }
+      };
+    }
+    if (pathname === '/api/feedback/follow-up-phone') {
+      phonePayload = JSON.parse(options.body);
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, saved: true, maskedPhone: '+25078****456' };
+        }
+      };
+    }
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+
+  const { app, context } = makeContext(mockFetch, storage);
+  vm.runInContext("S = { lang: 'en', dept: 'o0', a: { q8: 4, q10: 'Too slow at reception' } };", context);
+  await vm.runInContext('submit()', context);
+
+  // Shows follow-up opt-in card (NOT Google review invite)
+  assert.match(app.innerHTML, /id="followup-optin"/);
+  assert.doesNotMatch(app.innerHTML, /id="review-invite"/);
+  assert.match(app.innerHTML, /Would you like a follow-up update by SMS\?/);
+
+  // Invalid phone shows inline error without hitting API
+  app.elements.get('followup-phone-input').value = '123';
+  await vm.runInContext('submitPatientFollowUpPhone()', context);
+  assert.equal(phonePayload, null);
+  assert.match(app.elements.get('followup-phone-error').textContent, /valid mobile number/i);
+
+  // Valid Rwandan phone posts to /api/feedback/follow-up-phone and renders saved confirmation
+  app.elements.get('followup-phone-input').value = '0788 123 456';
+  await vm.runInContext('submitPatientFollowUpPhone()', context);
+  assert.equal(phonePayload.feedbackId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(phonePayload.phone, '0788 123 456');
+  assert.match(app.innerHTML, /Follow-up number saved/);
+  assert.match(app.innerHTML, /\+25078\*\*\*\*456/);
+
+  // Persisted across reload via loadCompletion()
+  const savedCompletion = JSON.parse(storage.get('dmc_completed'));
+  assert.equal(savedCompletion.followUp.saved, true);
+
+  // Kinyarwanda & French strings exist and render cleanly
+  vm.runInContext("S.lang = 'rw'; renderComplete(false, { feedbackId: '11111111-1111-4111-8111-111111111111', followUpToken: 'b'.repeat(64), saved: false });", context);
+  assert.match(app.innerHTML, /Wifuza ko tukumenyesha ibyavuyemo kuri SMS\?/);
+  vm.runInContext("S.lang = 'fr'; renderComplete(false, { feedbackId: '11111111-1111-4111-8111-111111111111', followUpToken: 'b'.repeat(64), saved: false });", context);
+  assert.match(app.innerHTML, /Souhaitez-vous un suivi par SMS \?/);
+});
+
+test('committee detail modal renders AI brief, marks discussed, analyzes response, prompts via action-dialog, and sends SMS', async () => {
+  const feedbackId = '22222222-2222-4222-8222-222222222222';
+  const calls = [];
+  const baseRow = {
+    id: feedbackId,
+    submitted_at: new Date().toISOString(),
+    language: 'en',
+    department_id: 'o0',
+    department_name: 'General medicine',
+    answers: { cat: 0, time: 0, q1: 4, q3: 4, q5: 2, q8: 4, q10: 'Waited 2 hours at reception.' },
+    sentiment: 'negative',
+    urgent: true,
+    urgent_reason: 'Very dissatisfied',
+    urgent_signals: ['very_dissatisfied'],
+    analysis_source: 'fallback',
+    detected_language: 'en',
+    patient_phone_e164: '+250788123456',
+    patient_followup_opt_in: true,
+    followup_status: 'pending'
+  };
+
+  const mockFetch = async (url, options = {}) => {
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = options.method || 'GET';
+    calls.push({ pathname, method, body: options.body ? JSON.parse(options.body) : null });
+    if (pathname === `/api/responses/${feedbackId}/followup/discuss` && method === 'PATCH') {
+      const updated = {
+        ...baseRow,
+        assigned_to_user_id: 'user-1',
+        assigned_to_name: 'Dr. Jane Uwimana',
+        ai_brief: 'For Dr. Jane Uwimana: General medicine patient reported a 2-hour wait.',
+        committee_notes: 'We apologize for the wait and added extra reception staff.',
+        followup_status: 'discussed',
+        discussed_at: new Date().toISOString(),
+        discussed_by: 'Dr. Jane Uwimana',
+        ai_response_analysis: {
+          verdict: 'ready',
+          score: 92,
+          summary: 'Warm, empathetic, and specific.',
+          strengths: ['Includes sincere apology'],
+          suggestions: [],
+          source: 'fallback'
+        },
+        followup_sms_draft: 'Dream Medical Center: Thank you for your feedback. We added extra reception staff to cut waiting times.'
+      };
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            briefForAssignee: updated.ai_brief,
+            analysis: updated.ai_response_analysis,
+            draftSms: updated.followup_sms_draft,
+            canSendSms: true,
+            maskedPhone: '+25078****456',
+            feedback: updated
+          };
+        }
+      };
+    }
+    if (pathname === `/api/responses/${feedbackId}/followup/send` && method === 'POST') {
+      const sentRow = {
+        ...baseRow,
+        followup_status: 'sent',
+        followup_sms_text: 'Dream Medical Center: Thank you for your feedback. We added extra reception staff to cut waiting times.',
+        followup_sent_at: new Date().toISOString(),
+        followup_sent_by: 'Dr. Jane Uwimana',
+        followup_message_id: 'mock_patient_sms_1'
+      };
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            ok: true,
+            sent: true,
+            dryRun: true,
+            messageId: 'mock_patient_sms_1',
+            maskedPhone: '+25078****456',
+            smsText: sentRow.followup_sms_text,
+            feedback: sentRow
+          };
+        }
+      };
+    }
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+
+  const { context } = makeContext(mockFetch);
+  const dialogEls = {};
+  const ensureEl = (id, extras = {}) => {
+    const el = Object.assign(new FakeElement({ id }), { innerHTML: '', value: '', hidden: false }, extras);
+    dialogEls[id] = el;
+    return el;
+  };
+  ensureEl('feedback-detail-dialog', { open: false, showModal() { this.open = true; }, close() { this.open = false; }, querySelector() { return null; } });
+  ensureEl('feedback-detail-title');
+  ensureEl('feedback-detail-subtitle');
+  ensureEl('feedback-detail-stats');
+  ensureEl('feedback-detail-body');
+  ensureEl('feedback-detail-delete');
+  ensureEl('action-dialog', { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
+  ensureEl('action-dialog-icon');
+  ensureEl('action-dialog-badge');
+  ensureEl('action-dialog-title');
+  ensureEl('action-dialog-description');
+  ensureEl('action-dialog-details');
+  ensureEl('action-dialog-cancel');
+  ensureEl('action-dialog-confirm', { focus() {} });
+  ensureEl('action-dialog-field', { hidden: true });
+  ensureEl('action-dialog-input');
+  ensureEl('action-dialog-label');
+  ensureEl('action-dialog-error');
+  ensureEl('fu-committee-notes', { value: 'We apologize for the wait and added extra reception staff.' });
+  ensureEl('fu-assignee-select', {
+    value: 'user-1',
+    selectedIndex: 0,
+    options: [{ value: 'user-1', textContent: 'Dr. Jane Uwimana', dataset: { name: 'Dr. Jane Uwimana' } }]
+  });
+  ensureEl('fu-inline-status');
+
+  const origGetById = context.document.getElementById;
+  context.document.getElementById = (id) => dialogEls[id] || origGetById(id);
+
+  vm.runInContext(`
+    adminSession = { user: { id: 'user-1', name: 'Dr. Jane Uwimana', username: 'dr_jane' }, isAdmin: true };
+    dashboardAssignees = [{ id: 'user-1', name: 'Dr. Jane Uwimana', username: 'dr_jane' }];
+    feedbackResponses = [toFeedbackResponse(${JSON.stringify(baseRow)})];
+    openFeedbackDetail(0, 1);
+  `, context);
+
+  assert.equal(dialogEls['feedback-detail-dialog'].open, true);
+  assert.match(dialogEls['feedback-detail-body'].innerHTML, /Committee Discussion, AI Brief/);
+  assert.match(dialogEls['feedback-detail-body'].innerHTML, /\+250788123456/);
+  assert.match(dialogEls['feedback-detail-body'].innerHTML, /Mark as Discussed/);
+
+  // Mark as discussed & analyze -> automatically opens themed action-dialog prompting to send SMS!
+  const discussPromise = vm.runInContext(`markDiscussedAndAnalyze('${feedbackId}')`, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(dialogEls['action-dialog'].open, true);
+  assert.equal(dialogEls['action-dialog-title'].textContent, 'Send Follow-Up SMS to Patient?');
+  assert.match(dialogEls['action-dialog-details'].innerHTML, /\+250788123456/);
+  assert.match(dialogEls['action-dialog-details'].innerHTML, /Dr\. Jane Uwimana/);
+
+  // Confirm sending SMS inside the prompt dialog
+  vm.runInContext('submitActionDialog()', context);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  // Dismiss notice dialog
+  vm.runInContext('submitActionDialog()', context);
+  await discussPromise;
+
+  assert.ok(calls.some((c) => c.pathname === `/api/responses/${feedbackId}/followup/discuss` && c.method === 'PATCH'));
+  assert.ok(calls.some((c) => c.pathname === `/api/responses/${feedbackId}/followup/send` && c.method === 'POST'));
+  assert.equal(vm.runInContext('feedbackResponses[0].followUpStatus', context), 'sent');
+  assert.doesNotMatch(script, /\balert\s*\(/);
+});
+
+
 
 
 

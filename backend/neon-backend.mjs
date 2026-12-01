@@ -6,12 +6,15 @@ import { analyzeFeedback } from './sentiment-analyzer.mjs';
 import { needsAttention, isReviewEligible } from './alertRules.js';
 import { queueFeedbackAlerts, processPendingAlerts, processAlertEscalations, startAlertWorker, stopAlertWorker, sendAlert } from './alert-dispatcher.mjs';
 import { isValidEmail } from './services/mailer.js';
-import { formatIntouchRecipient, isValidIntouchPhone, isValidE164, sanitizeE164 } from './services/intouch.js';
-import { syncOutboxRecipientPhone } from './services/contact-sync.mjs';
+import { formatIntouchRecipient, isValidIntouchPhone, isValidE164, sanitizeE164, sendPatientFollowUpSms, maskPhoneNumber } from './services/intouch.js';
+import { syncOutboxRecipientPhone, normalizePhoneE164 } from './services/contact-sync.mjs';
+import { generateAssigneeBrief, analyzeCommitteeResponse } from './followup-ai.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const responseFields = 'id, submitted_at, language, department_id, department_name, answers, is_demo, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language';
+const responseFieldsWithFollowUp = `${responseFields}, patient_phone_e164, patient_followup_opt_in, followup_status, assigned_to_user_id, assigned_to_name, ai_brief, committee_notes, discussed_at, discussed_by, ai_response_analysis, followup_sms_draft, followup_sms_text, followup_sent_at, followup_sent_by, followup_message_id`;
 const isWorkersRuntime = typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 
 function timingSafeSecretEqual(provided, expected) {
@@ -110,6 +113,10 @@ function requireSameOrigin(request, response) {
 function getDeviceHash(value) {
   if (typeof value !== 'string' || !DEVICE_ID_PATTERN.test(value)) return null;
   return crypto.createHmac('sha256', hashSecret).update(value.toLowerCase()).digest('hex');
+}
+
+function signFollowUpToken(feedbackId, deviceHash) {
+  return crypto.createHmac('sha256', hashSecret).update(`followup:${feedbackId}:${deviceHash}`).digest('hex');
 }
 
 async function getAdminSession(request, response) {
@@ -211,10 +218,17 @@ async function saveFeedback(body) {
       analysis
     );
 
+    const reviewEligible = isReviewEligible(body.answers, analysis, alertDecision);
+    const hasPoorAreaRating =
+      ['q1', 'q2', 'q7'].some((k) => Number(body.answers?.[k]) >= 3) ||
+      (Array.isArray(body.answers?.q6) && body.answers.q6.some((v) => Number(v) !== 11));
+    const needsFollowUp = Boolean(alertDecision.flag || (!reviewEligible && hasPoorAreaRating));
+    const initialFollowUpStatus = needsFollowUp ? 'pending' : 'none';
+
     const inserted = await client.query(
       `insert into public.feedback_responses
-        (language, department_id, department_name, answers, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language)
-       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10, $11)
+        (language, department_id, department_name, answers, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language, followup_status)
+       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10, $11, $12)
        returning id`,
       [
         body.language,
@@ -227,14 +241,38 @@ async function saveFeedback(body) {
         analysis.reason,
         JSON.stringify(analysis.signals),
         analysis.analysis_source,
-        analysis.language
+        analysis.language,
+        initialFollowUpStatus
       ]
-    );
+    ).catch(async () => {
+      // Fallback if followup_status column is not yet migrated
+      return client.query(
+        `insert into public.feedback_responses
+          (language, department_id, department_name, answers, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language)
+         values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10, $11)
+         returning id`,
+        [
+          body.language,
+          body.departmentId,
+          labels[0],
+          JSON.stringify(body.answers),
+          session?.user?.id || null,
+          analysis.sentiment,
+          analysis.urgent,
+          analysis.reason,
+          JSON.stringify(analysis.signals),
+          analysis.analysis_source,
+          analysis.language
+        ]
+      );
+    });
+
+    const insertedId = inserted.rows[0]?.id || null;
 
     if (alertDecision.flag) {
       try {
         await queueFeedbackAlerts(client, {
-          feedbackId: inserted.rows[0]?.id,
+          feedbackId: insertedId,
           departmentId: body.departmentId,
           departmentName: labels[0],
           language: analysis.language || body.language,
@@ -251,14 +289,15 @@ async function saveFeedback(body) {
       action: 'feedback.submitted',
       summary: `Feedback submitted for ${labels[0]}.`,
       targetType: 'feedback',
-      targetId: inserted.rows[0]?.id || null,
+      targetId: insertedId,
       metadata: {
         departmentId: body.departmentId,
         language: body.language,
         sentiment: analysis.sentiment,
         urgent: analysis.urgent,
         alertFlag: alertDecision.flag,
-        alertSeverity: alertDecision.severity
+        alertSeverity: alertDecision.severity,
+        needsFollowUp
       }
     });
     await client.query('commit');
@@ -274,7 +313,15 @@ async function saveFeedback(body) {
 
     return {
       status: 201,
-      body: { ok: true, reviewEligible: isReviewEligible(body.answers, analysis, alertDecision) }
+      body: {
+        ok: true,
+        reviewEligible,
+        needsFollowUp,
+        ...(needsFollowUp && insertedId ? {
+          feedbackId: insertedId,
+          followUpToken: signFollowUpToken(insertedId, deviceHash)
+        } : {})
+      }
     };
   } catch (error) {
     await client.query('rollback');
@@ -799,6 +846,352 @@ return async function handleNeonApi(request, response, url) {
     return true;
   }
 
+  // ─── Patient Optional Follow-Up Phone Capture (Dissatisfied Submissions) ────
+  if (pathname === '/api/feedback/follow-up-phone') {
+    if (request.method !== 'POST') {
+      response.setHeader('Allow', 'POST');
+      sendJson(response, 405, { error: 'method_not_allowed' });
+      return true;
+    }
+    if (!requireJson(request, response) || !requireSameOrigin(request, response)) return true;
+    const body = await readJson(request);
+    const feedbackId = typeof body?.feedbackId === 'string' ? body.feedbackId.trim() : '';
+    const deviceHash = getDeviceHash(body?.deviceId);
+    const followUpToken = typeof body?.followUpToken === 'string' ? body.followUpToken.trim() : '';
+    const rawPhone = typeof body?.phone === 'string' ? body.phone.trim() : '';
+
+    if (!UUID_PATTERN.test(feedbackId) || !deviceHash || !followUpToken) {
+      sendJson(response, 400, { error: 'invalid_followup_request' });
+      return true;
+    }
+
+    const expectedToken = signFollowUpToken(feedbackId, deviceHash);
+    if (!timingSafeSecretEqual(followUpToken, expectedToken)) {
+      sendJson(response, 403, { error: 'invalid_followup_token' });
+      return true;
+    }
+
+    const phone = normalizePhoneE164(rawPhone);
+    if (!phone || (!isValidIntouchPhone(phone) && !isValidE164(phone))) {
+      sendJson(response, 400, {
+        error: 'invalid_phone',
+        message: 'Please provide a valid Rwandan mobile number (078/079/072/073) or international (+250...) number.'
+      });
+      return true;
+    }
+
+    const updated = await pool.query(
+      `update public.feedback_responses
+       set patient_phone_e164 = $1,
+           patient_followup_opt_in = true,
+           followup_status = case when followup_status = 'none' then 'pending' else followup_status end
+       where id = $2
+       returning id`,
+      [phone, feedbackId]
+    );
+    if (updated.rowCount === 0) {
+      sendJson(response, 404, { error: 'response_not_found' });
+      return true;
+    }
+
+    const maskedPhone = maskPhoneNumber(phone);
+    await recordAuditEvent(pool, {
+      actorId: null,
+      action: 'feedback.patient_followup_opted_in',
+      summary: `Patient opted into SMS follow-up updates (${maskedPhone}).`,
+      targetType: 'feedback',
+      targetId: feedbackId,
+      metadata: { maskedPhone }
+    });
+
+    sendJson(response, 200, { ok: true, saved: true, maskedPhone });
+    return true;
+  }
+
+  // ─── Approved Account Holders List (for Committee Case Assignment) ─────────
+  if (pathname === '/api/dashboard/assignees') {
+    if (request.method !== 'GET') {
+      response.setHeader('Allow', 'GET');
+      sendJson(response, 405, { error: 'method_not_allowed' });
+      return true;
+    }
+    if (!await requireApprovedAccount(request, response, pool, getAuthSession)) return true;
+    const result = await pool.query(
+      `select auth_user.id, auth_user.name, auth_user.username
+       from public."user" as auth_user
+       left join public.feedback_account_approvals as approval on approval.user_id = auth_user.id
+       left join public.feedback_admins as admin on admin.user_id = auth_user.id
+       where (approval.status = 'approved' or admin.user_id is not null)
+         and coalesce(approval.status, 'pending') <> 'deactivated'
+       order by auth_user.name asc, auth_user.username asc`
+    );
+    sendJson(response, 200, { assignees: result.rows });
+    return true;
+  }
+
+  // ─── Committee Discussion, AI Brief/Analysis & Patient Follow-Up SMS ────────
+  const followUpActionMatch = pathname.match(/^\/api\/responses\/([0-9a-f-]+)\/followup\/(brief|discuss|analyze|send)$/i);
+  if (followUpActionMatch) {
+    const responseId = followUpActionMatch[1];
+    const action = followUpActionMatch[2].toLowerCase();
+    const expectedMethod = action === 'discuss' ? 'PATCH' : 'POST';
+    if (request.method !== expectedMethod) {
+      response.setHeader('Allow', expectedMethod);
+      sendJson(response, 405, { error: 'method_not_allowed' });
+      return true;
+    }
+    if (!validateAdminMethod(request, response)) return true;
+    const account = await requireApprovedAccount(request, response, pool, getAuthSession);
+    if (!account) return true;
+    if (!UUID_PATTERN.test(responseId)) {
+      sendJson(response, 400, { error: 'invalid_response_id' });
+      return true;
+    }
+    if (!requireJson(request, response)) return true;
+    const body = await readJson(request);
+
+    const existingRes = await pool.query(
+      `select ${responseFieldsWithFollowUp}
+       from public.feedback_responses
+       where id = $1`,
+      [responseId]
+    );
+    if (existingRes.rowCount === 0) {
+      sendJson(response, 404, { error: 'response_not_found' });
+      return true;
+    }
+    const feedbackRow = existingRes.rows[0];
+    const actorName = account.session.user.name || account.session.user.username || 'Account Holder';
+    const assignedToUserId = typeof body?.assignedToUserId === 'string' && body.assignedToUserId.trim()
+      ? body.assignedToUserId.trim()
+      : (feedbackRow.assigned_to_user_id || account.session.user.id);
+    const assignedToName = typeof body?.assignedToName === 'string' && body.assignedToName.trim()
+      ? body.assignedToName.trim()
+      : (feedbackRow.assigned_to_name || actorName);
+    const geminiOptions = {
+      apiKey: env.GEMINI_API_KEY || process.env.GEMINI_API_KEY,
+      model: env.GEMINI_MODEL || process.env.GEMINI_MODEL,
+      redactBeforeLlm: env.REDACT_BEFORE_LLM ?? process.env.REDACT_BEFORE_LLM
+    };
+
+    if (action === 'brief') {
+      const committeeNotes = typeof body?.committeeNotes === 'string'
+        ? body.committeeNotes.trim()
+        : (feedbackRow.committee_notes || '');
+      const briefResult = await generateAssigneeBrief(feedbackRow, {
+        ...geminiOptions,
+        assigneeName: assignedToName,
+        committeeMessage: committeeNotes
+      });
+
+      const updated = await pool.query(
+        `update public.feedback_responses
+         set assigned_to_user_id = $1,
+             assigned_to_name = $2,
+             ai_brief = $3,
+             committee_notes = coalesce(nullif($4, ''), committee_notes),
+             followup_status = case when followup_status = 'none' then 'pending' else followup_status end
+         where id = $5
+         returning ${responseFieldsWithFollowUp}`,
+        [assignedToUserId, assignedToName, briefResult.brief, committeeNotes, responseId]
+      );
+
+      sendJson(response, 200, {
+        ok: true,
+        ...briefResult,
+        feedback: updated.rows[0]
+      });
+      return true;
+    }
+
+    if (action === 'discuss' || action === 'analyze') {
+      const committeeNotes = typeof body?.committeeNotes === 'string'
+        ? body.committeeNotes.trim()
+        : (feedbackRow.committee_notes || '').trim();
+
+      if (action === 'analyze' && !committeeNotes) {
+        sendJson(response, 400, {
+          error: 'committee_notes_required',
+          message: 'Please enter the committee discussion summary or message before running AI analysis.'
+        });
+        return true;
+      }
+
+      const markDiscussed = action === 'discuss' || body?.markDiscussed === true;
+      let analysis = null;
+      let briefForAssignee = feedbackRow.ai_brief || '';
+      let draftSms = feedbackRow.followup_sms_draft || '';
+
+      if (committeeNotes) {
+        analysis = await analyzeCommitteeResponse(feedbackRow, {
+          ...geminiOptions,
+          assigneeName: assignedToName,
+          committeeMessage: committeeNotes
+        });
+        briefForAssignee = analysis.briefForAssignee;
+        draftSms = analysis.draftSms;
+      } else {
+        const briefOnly = await generateAssigneeBrief(feedbackRow, {
+          ...geminiOptions,
+          assigneeName: assignedToName
+        });
+        briefForAssignee = briefOnly.brief;
+      }
+
+      const updated = await pool.query(
+        `update public.feedback_responses
+         set assigned_to_user_id = $1,
+             assigned_to_name = $2,
+             committee_notes = $3,
+             ai_brief = $4,
+             ai_response_analysis = coalesce($5::jsonb, ai_response_analysis),
+             followup_sms_draft = coalesce(nullif($6, ''), followup_sms_draft),
+             followup_status = case
+               when followup_status = 'sent' then 'sent'
+               when $7::boolean then 'discussed'
+               when followup_status = 'none' then 'pending'
+               else followup_status
+             end,
+             discussed_at = case when $7::boolean then coalesce(discussed_at, now()) else discussed_at end,
+             discussed_by = case when $7::boolean then $8 else discussed_by end
+         where id = $9
+         returning ${responseFieldsWithFollowUp}`,
+        [
+          assignedToUserId,
+          assignedToName,
+          committeeNotes,
+          briefForAssignee,
+          analysis ? JSON.stringify(analysis) : null,
+          draftSms,
+          markDiscussed,
+          actorName,
+          responseId
+        ]
+      );
+
+      if (markDiscussed) {
+        await recordAuditEvent(pool, {
+          actorId: account.session.user.id,
+          action: 'feedback.marked_discussed',
+          summary: `Marked ${feedbackRow.department_name || 'OPD'} feedback as discussed (assigned to ${assignedToName}).`,
+          targetType: 'feedback',
+          targetId: responseId,
+          metadata: { assignedToUserId, assignedToName, hasAnalysis: Boolean(analysis) }
+        });
+      }
+
+      const row = updated.rows[0];
+      sendJson(response, 200, {
+        ok: true,
+        briefForAssignee,
+        analysis,
+        draftSms: row.followup_sms_draft || draftSms,
+        canSendSms: Boolean(row.patient_phone_e164),
+        maskedPhone: row.patient_phone_e164 ? maskPhoneNumber(row.patient_phone_e164) : '',
+        feedback: row
+      });
+      return true;
+    }
+
+    if (action === 'send') {
+      const patientPhone = (feedbackRow.patient_phone_e164 || '').trim();
+      if (!patientPhone) {
+        sendJson(response, 400, {
+          error: 'no_patient_phone',
+          message: 'This patient did not leave a phone number for follow-up SMS.'
+        });
+        return true;
+      }
+
+      const smsText = typeof body?.smsText === 'string' && body.smsText.trim()
+        ? body.smsText.trim()
+        : (feedbackRow.followup_sms_draft || '').trim();
+      if (!smsText) {
+        sendJson(response, 400, {
+          error: 'empty_sms_text',
+          message: 'Follow-up SMS message cannot be empty.'
+        });
+        return true;
+      }
+
+      const committeeNotes = typeof body?.committeeNotes === 'string' && body.committeeNotes.trim()
+        ? body.committeeNotes.trim()
+        : (feedbackRow.committee_notes || '');
+
+      const rawDryRun = env.ALERTS_DRY_RUN ?? process.env.ALERTS_DRY_RUN;
+      const isDryRun = rawDryRun !== 'false' && rawDryRun !== '0';
+
+      let sendResult;
+      try {
+        sendResult = await sendPatientFollowUpSms(patientPhone, smsText, {
+          dryRun: isDryRun,
+          username: env.INTOUCH_SMS_USERNAME || process.env.INTOUCH_SMS_USERNAME,
+          password: env.INTOUCH_SMS_PASSWORD || process.env.INTOUCH_SMS_PASSWORD,
+          sender: env.INTOUCH_SMS_SENDER || process.env.INTOUCH_SMS_SENDER,
+          baseUrl: env.BETTER_AUTH_URL || process.env.BETTER_AUTH_URL
+        });
+      } catch (smsErr) {
+        sendJson(response, 502, {
+          error: 'patient_sms_failed',
+          message: smsErr.message || 'Could not dispatch patient follow-up SMS.'
+        });
+        return true;
+      }
+
+      const updated = await pool.query(
+        `update public.feedback_responses
+         set assigned_to_user_id = $1,
+             assigned_to_name = $2,
+             committee_notes = coalesce(nullif($3, ''), committee_notes),
+             followup_status = 'sent',
+             discussed_at = coalesce(discussed_at, now()),
+             discussed_by = coalesce(discussed_by, $4),
+             followup_sms_draft = $5,
+             followup_sms_text = $5,
+             followup_sent_at = now(),
+             followup_sent_by = $4,
+             followup_message_id = $6
+         where id = $7
+         returning ${responseFieldsWithFollowUp}`,
+        [
+          assignedToUserId,
+          assignedToName,
+          committeeNotes,
+          actorName,
+          sendResult.text,
+          sendResult.messageId,
+          responseId
+        ]
+      );
+
+      const maskedPhone = maskPhoneNumber(patientPhone);
+      await recordAuditEvent(pool, {
+        actorId: account.session.user.id,
+        action: 'feedback.patient_followup_sent',
+        summary: `Sent follow-up SMS to patient (${maskedPhone}) for ${feedbackRow.department_name || 'OPD'} feedback.`,
+        targetType: 'feedback',
+        targetId: responseId,
+        metadata: {
+          maskedPhone,
+          assignedToName,
+          messageId: sendResult.messageId,
+          dryRun: sendResult.dryRun
+        }
+      });
+
+      sendJson(response, 200, {
+        ok: true,
+        sent: true,
+        dryRun: sendResult.dryRun,
+        messageId: sendResult.messageId,
+        maskedPhone,
+        smsText: sendResult.text,
+        feedback: updated.rows[0]
+      });
+      return true;
+    }
+  }
+
   if (pathname === '/api/admin/audit') {
     if (request.method === 'POST') {
       if (!validateAdminMethod(request, response)) return true;
@@ -929,9 +1322,14 @@ return async function handleNeonApi(request, response, url) {
   if (pathname === '/api/responses' && request.method === 'GET') {
     if (!await requireApprovedAccount(request, response, pool, getAuthSession)) return true;
     const result = await pool.query(
-      `select ${responseFields} from public.feedback_responses
+      `select ${responseFieldsWithFollowUp} from public.feedback_responses
        order by submitted_at asc`
-    );
+    ).catch(async () => {
+      return pool.query(
+        `select ${responseFields} from public.feedback_responses
+         order by submitted_at asc`
+      );
+    });
     sendJson(response, 200, result.rows);
     return true;
   }

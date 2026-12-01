@@ -48,6 +48,11 @@ let alertContactsLoading = false;
 let alertContactsLoaded = false;
 let alertContactsError = '';
 let showAddContactModal = false;
+let dashboardAssignees = [];
+let activeDetailFeedbackId = null;
+let activeDetailDisplayNum = null;
+let feedbackFollowUpFilter = 'all'; // 'all', 'with_phone', 'pending', 'discussed', 'sent'
+let followUpBusy = false;
 const g = (a) => a[IX[S.lang]] || a[0];
 const API_ORIGIN = typeof window === 'undefined'
   ? ''
@@ -202,6 +207,59 @@ const U = {
     'Murakoze cyane ku bugwaneza bwanyu.'
   ],
   reviewLater: ['Maybe another time', 'Peut-être une autre fois', 'Ahari ubutaha'],
+  followUpEyebrow: ['We want to make this right', 'Nous voulons améliorer cela', 'Twifuza kubikosora'],
+  followUpTitle: [
+    'Would you like a follow-up update by SMS?',
+    'Souhaitez-vous un suivi par SMS ?',
+    'Wifuza ko tukumenyesha ibyavuyemo kuri SMS?'
+  ],
+  followUpBody: [
+    'We are truly sorry your visit did not meet your expectations. If you wish, leave your mobile number below so our care committee can send you an SMS update once your concern has been reviewed and discussed.',
+    'Nous sommes sincèrement désolés que votre visite n’ait pas répondu à vos attentes. Si vous le souhaitez, laissez votre numéro ci-dessous afin que notre comité puisse vous envoyer un SMS dès que votre préoccupation aura été examinée et discutée.',
+    'Turisegura cyane kuba urugendo rwawe rutagenze uko wabyifuzaga. Nubishaka, siga nimero yawe ya telefoni hasi kugira ngo komite yacu ikoherereze ubutumwa bwa SMS ikibazo cyawe kimaze kwigwaho no kuganirwaho.'
+  ],
+  followUpLabel: [
+    'Mobile phone number (optional)',
+    'Numéro de téléphone mobile (facultatif)',
+    'Nimero ya telefoni igendanwa (si ngombwa)'
+  ],
+  followUpPlaceholder: [
+    'e.g. 0788 123 456 or +250 788 123 456',
+    'ex. 0788 123 456 ou +250 788 123 456',
+    'urugero: 0788 123 456 cyangwa +250 788 123 456'
+  ],
+  followUpHint: [
+    'Used only to update you on this feedback. Leave blank to remain completely anonymous.',
+    'Utilisé uniquement pour vous informer suite à cet avis. Laissez vide pour rester entièrement anonyme.',
+    'Ikoreshwa gusa mu kukumenyesha ibyakozwe kuri iki kibazo. Ubishatse wayireka kugira ngo ugume mu ibanga.'
+  ],
+  followUpSubmit: [
+    'Save my number for SMS follow-up',
+    'Enregistrer mon numéro pour le suivi SMS',
+    'Bika nimero yanjye kugira ngo nzasubizwe kuri SMS'
+  ],
+  followUpSaving: ['Saving…', 'Enregistrement…', 'Turimo kubika…'],
+  followUpSkip: ['No thanks, stay anonymous', 'Non merci, rester anonyme', 'Oya murakoze, reka bigume mu ibanga'],
+  followUpSavedTitle: [
+    'Follow-up number saved',
+    'Numéro de suivi enregistré',
+    'Nimero y’ubutumwa bwa SMS yabitswe'
+  ],
+  followUpSavedBody: [
+    'Thank you. Once our hospital committee discusses your feedback, we will send you a follow-up SMS update.',
+    'Merci. Dès que notre comité aura discuté de votre avis, nous vous enverrons un SMS de suivi.',
+    'Murakoze. Komite y’ibitaro nimara kuganira ku kibazo cyanyu, tuzaboherereza ubutumwa bwa SMS bubamenyesha ibyakozwe.'
+  ],
+  followUpInvalidPhone: [
+    'Please enter a valid mobile number (e.g. 0788 123 456 or +250788123456).',
+    'Veuillez saisir un numéro mobile valide (ex. 0788 123 456 ou +250788123456).',
+    'Nyamuneka andika nimero ya telefoni yemewe (urugero: 0788 123 456 cyangwa +250788123456).'
+  ],
+  followUpSaveError: [
+    'Could not save your phone number right now. Please check your connection and try again.',
+    'Impossible d’enregistrer votre numéro pour le moment. Vérifiez votre connexion et réessayez.',
+    'Ntitwashoboye kubika nimero yawe ubu. Reba umurongo wa interineti wongere ugerageze.'
+  ],
   deviceStorageError: [
     'This browser could not save survey data. Enable site storage and try again.',
     'Ce navigateur n’a pas pu enregistrer les données du questionnaire. Autorisez le stockage du site et réessayez.',
@@ -425,7 +483,22 @@ function toFeedbackResponse(row) {
     reason: row.urgent_reason || '',
     signals: Array.isArray(row.urgent_signals) ? row.urgent_signals : [],
     analysisSource: row.analysis_source || '',
-    detectedLang: row.detected_language || row.language || 'en'
+    detectedLang: row.detected_language || row.language || 'en',
+    patientPhone: row.patient_phone_e164 || '',
+    patientFollowUpOptIn: Boolean(row.patient_followup_opt_in || row.patient_phone_e164),
+    followUpStatus: row.followup_status || 'none',
+    assignedToUserId: row.assigned_to_user_id || '',
+    assignedToName: row.assigned_to_name || '',
+    aiBrief: row.ai_brief || '',
+    committeeNotes: row.committee_notes || '',
+    discussedAt: row.discussed_at || null,
+    discussedBy: row.discussed_by || '',
+    aiResponseAnalysis: row.ai_response_analysis || null,
+    followUpSmsDraft: row.followup_sms_draft || '',
+    followUpSmsText: row.followup_sms_text || '',
+    followUpSentAt: row.followup_sent_at || null,
+    followUpSentBy: row.followup_sent_by || '',
+    followUpMessageId: row.followup_message_id || ''
   };
 }
 
@@ -434,13 +507,15 @@ async function loadAdminData() {
   adminError = '';
   admin();
   try {
-    const [responses, departments, alerts] = await Promise.all([
+    const [responses, departments, alerts, assigneesRes] = await Promise.all([
       apiRequest('/api/responses'),
       apiRequest('/api/departments?all=1'),
-      apiRequest('/api/admin/alerts').catch(() => [])
+      apiRequest('/api/admin/alerts').catch(() => []),
+      apiRequest('/api/dashboard/assignees').catch(() => ({ assignees: [] }))
     ]);
     feedbackResponses = responses.map(toFeedbackResponse);
     feedbackAlerts = Array.isArray(alerts) ? alerts : [];
+    dashboardAssignees = Array.isArray(assigneesRes?.assignees) ? assigneesRes.assignees : [];
     cfg.depts = departments.map((department) => ({
       id: department.id,
       n: department.labels,
@@ -468,9 +543,8 @@ async function refreshDashboardFeedback() {
     ]);
     if (Array.isArray(alerts)) feedbackAlerts = alerts;
     const updatedResponses = responses.map(toFeedbackResponse);
-    const previousIds = feedbackResponses.map(({ id, t }) => [id, t]);
-    const updatedIds = updatedResponses.map(({ id, t }) => [id, t]);
-    if (JSON.stringify(previousIds) !== JSON.stringify(updatedIds)) {
+    const sig = (list) => list.map((r) => [r.id, r.t, r.followUpStatus, r.patientPhone, r.assignedToName, r.discussedAt, r.followUpSentAt]);
+    if (JSON.stringify(sig(feedbackResponses)) !== JSON.stringify(sig(updatedResponses))) {
       feedbackResponses = updatedResponses;
       admin();
     }
@@ -646,6 +720,7 @@ function renderIntro(animate = true) {
 
 const PROGRESS_KEY = 'dmc_survey_progress';
 let completedReviewEligible = false;
+let completedFollowUp = null;
 
 function sanitizeSurveyAnswers(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -736,10 +811,25 @@ function setTextAnswer(st, value) {
   scheduleScrollPrompt('survey', SCROLL_PROMPT_IDLE_MS);
 }
 
-function storeCompletion(submittedAt = Date.now(), reviewEligible = false) {
+function normalizeFollowUpState(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.feedbackId !== 'string' || !raw.feedbackId || typeof raw.followUpToken !== 'string' || !raw.followUpToken) {
+    return null;
+  }
+  return {
+    feedbackId: raw.feedbackId,
+    followUpToken: raw.followUpToken,
+    saved: Boolean(raw.saved),
+    maskedPhone: typeof raw.maskedPhone === 'string' ? raw.maskedPhone : ''
+  };
+}
+
+function storeCompletion(submittedAt = Date.now(), reviewEligible = false, followUpInfo = null) {
   completedReviewEligible = Boolean(reviewEligible);
+  completedFollowUp = completedReviewEligible ? null : normalizeFollowUpState(followUpInfo);
   const payload = { submittedAt, lang: S.lang };
   if (completedReviewEligible) payload.reviewEligible = true;
+  if (completedFollowUp) payload.followUp = completedFollowUp;
   const completion = JSON.stringify(payload);
   localStorage.setItem('dmc_completed', completion);
   if (localStorage.getItem('dmc_completed') !== completion) {
@@ -759,6 +849,22 @@ function clearStoredReviewInvite() {
   } catch (error) { }
 }
 
+function updateStoredFollowUp(followUpInfo) {
+  completedFollowUp = normalizeFollowUpState(followUpInfo);
+  try {
+    const completed = JSON.parse(localStorage.getItem('dmc_completed') || 'null');
+    if (completed && typeof completed === 'object') {
+      if (completedFollowUp) completed.followUp = completedFollowUp;
+      else delete completed.followUp;
+      localStorage.setItem('dmc_completed', JSON.stringify(completed));
+    }
+  } catch (error) { }
+}
+
+function clearStoredFollowUp() {
+  updateStoredFollowUp(null);
+}
+
 function loadCompletion() {
   try {
     const completed = JSON.parse(localStorage.getItem('dmc_completed') || 'null');
@@ -766,10 +872,12 @@ function loadCompletion() {
     if (Date.now() - completed.submittedAt >= COOLDOWN_MS) {
       localStorage.removeItem('dmc_completed');
       completedReviewEligible = false;
+      completedFollowUp = null;
       return false;
     }
     if (IX.hasOwnProperty(completed.lang)) S.lang = completed.lang;
     completedReviewEligible = Boolean(completed.reviewEligible);
+    completedFollowUp = completedReviewEligible ? null : normalizeFollowUpState(completed.followUp);
     clearSurveyProgress();
     return true;
   } catch (error) {
@@ -788,13 +896,19 @@ function getDeviceId() {
   return deviceId;
 }
 
-function renderComplete(showReview = false) {
+function renderComplete(showReview = false, followUpInfo = completedFollowUp) {
   currentSurveyView = 'complete';
   langMenuOpen = false;
   teardownScrollPrompt();
   clearInterval(progressTimer);
   progressTimer = null;
-  $('app').innerHTML = `<main class="completion-card screen-enter" role="status" aria-live="polite"><div class="completion-orbit" aria-hidden="true"><i class='bx bx-check completion-check'></i></div><h1>${esc(g(U.completionTitle))}</h1><p class="intro-copy completion-body">${esc(g(U.completionBody))}</p><div class="completion-stamp"><i class='bx bx-check'></i> ${esc(g(U.completedBadge))}</div>${showReview ? renderReviewInvite() : ''}</main>`;
+  const activeFollowUp = !showReview ? normalizeFollowUpState(followUpInfo) : null;
+  const postSubmitCard = showReview
+    ? renderReviewInvite()
+    : activeFollowUp
+      ? renderFollowUpOptIn(activeFollowUp)
+      : '';
+  $('app').innerHTML = `<main class="completion-card screen-enter" role="status" aria-live="polite"><div class="completion-orbit" aria-hidden="true"><i class='bx bx-check completion-check'></i></div><h1>${esc(g(U.completionTitle))}</h1><p class="intro-copy completion-body">${esc(g(U.completionBody))}</p><div class="completion-stamp"><i class='bx bx-check'></i> ${esc(g(U.completedBadge))}</div>${postSubmitCard}</main>`;
 }
 
 /* Google review invitation: shown ONLY right after a submission that clearly expressed satisfaction. */
@@ -842,6 +956,100 @@ function dismissReviewInvite() {
   clearStoredReviewInvite();
   const invite = $('review-invite');
   if (invite) invite.remove();
+}
+
+function validatePatientPhoneInput(raw) {
+  const cleaned = String(raw || '').trim().replace(/[\s\-()]/g, '');
+  if (!cleaned) return false;
+  if (/^07[2389]\d{7}$/.test(cleaned)) return true;
+  if (/^7[2389]\d{7}$/.test(cleaned)) return true;
+  if (/^2507[2389]\d{7}$/.test(cleaned)) return true;
+  if (/^\+[1-9]\d{7,14}$/.test(cleaned)) return true;
+  return false;
+}
+
+function renderFollowUpOptIn(followUpInfo) {
+  if (!followUpInfo) return '';
+  if (followUpInfo.saved) {
+    return `<section class="followup-optin is-saved" id="followup-optin" aria-labelledby="followup-optin-title">
+      <div class="followup-icon-badge is-saved" aria-hidden="true"><i class='bx bx-check-shield'></i></div>
+      <h2 id="followup-optin-title">${esc(g(U.followUpSavedTitle))}</h2>
+      ${followUpInfo.maskedPhone ? `<p class="followup-saved-phone"><i class='bx bx-message-rounded-check'></i> ${esc(followUpInfo.maskedPhone)}</p>` : ''}
+      <p class="followup-body">${esc(g(U.followUpSavedBody))}</p>
+    </section>`;
+  }
+  return `<section class="followup-optin" id="followup-optin" aria-labelledby="followup-optin-title">
+    <div class="followup-icon-badge" aria-hidden="true"><i class='bx bx-message-rounded-dots'></i></div>
+    <p class="followup-eyebrow">${esc(g(U.followUpEyebrow))}</p>
+    <h2 id="followup-optin-title">${esc(g(U.followUpTitle))}</h2>
+    <p class="followup-body">${esc(g(U.followUpBody))}</p>
+    <form class="followup-form" id="followup-phone-form" onsubmit="submitPatientFollowUpPhone(event)" novalidate>
+      <label class="followup-label" for="followup-phone-input">${esc(g(U.followUpLabel))}</label>
+      <div class="followup-input-wrap">
+        <i class='bx bx-phone' aria-hidden="true"></i>
+        <input type="tel" id="followup-phone-input" class="followup-input" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="${esc(g(U.followUpPlaceholder))}">
+      </div>
+      <p class="followup-hint">${esc(g(U.followUpHint))}</p>
+      <p class="followup-error" id="followup-phone-error" role="alert"></p>
+      <button type="submit" class="followup-submit" id="followup-phone-submit">
+        <i class='bx bx-send' aria-hidden="true"></i> ${esc(g(U.followUpSubmit))}
+      </button>
+    </form>
+    <button type="button" class="review-later" onclick="dismissFollowUpOptIn()">${esc(g(U.followUpSkip))}</button>
+  </section>`;
+}
+
+async function submitPatientFollowUpPhone(event) {
+  if (event && typeof event.preventDefault === 'function') event.preventDefault();
+  const active = completedFollowUp;
+  if (!active || !active.feedbackId || !active.followUpToken) return;
+  const input = $('followup-phone-input');
+  const errorEl = $('followup-phone-error');
+  const submitBtn = $('followup-phone-submit');
+  const rawPhone = input ? String(input.value || '').trim() : '';
+
+  if (errorEl) errorEl.textContent = '';
+  if (!validatePatientPhoneInput(rawPhone)) {
+    if (errorEl) errorEl.textContent = g(U.followUpInvalidPhone);
+    if (input && typeof input.focus === 'function') input.focus();
+    return;
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = `<i class='bx bx-loader-alt bx-spin' aria-hidden="true"></i> ${esc(g(U.followUpSaving))}`;
+  }
+  try {
+    const res = await apiRequest('/api/feedback/follow-up-phone', 'POST', {
+      feedbackId: active.feedbackId,
+      deviceId: getDeviceId(),
+      followUpToken: active.followUpToken,
+      phone: rawPhone
+    });
+    const updated = {
+      ...active,
+      saved: true,
+      maskedPhone: res?.maskedPhone || ''
+    };
+    updateStoredFollowUp(updated);
+    renderComplete(false, updated);
+  } catch (err) {
+    if (errorEl) {
+      errorEl.textContent = err?.code === 'invalid_phone' || err?.details?.error === 'invalid_phone'
+        ? g(U.followUpInvalidPhone)
+        : g(U.followUpSaveError);
+    }
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = `<i class='bx bx-send' aria-hidden="true"></i> ${esc(g(U.followUpSubmit))}`;
+    }
+  }
+}
+
+function dismissFollowUpOptIn() {
+  clearStoredFollowUp();
+  const card = $('followup-optin');
+  if (card) card.remove();
 }
 
 function hideSplash(callback) {
@@ -896,7 +1104,7 @@ async function startSurvey() {
   };
   try {
     if (loadCompletion()) {
-      renderComplete(completedReviewEligible);
+      renderComplete(completedReviewEligible, completedFollowUp);
       return;
     }
     if (isAppOffline()) {
@@ -1033,10 +1241,13 @@ async function submit() {
     // Invite a Google review only when the answers show satisfaction AND the server
     // (which also analyses the written comments) did not detect any negative signal.
     const showReview = isSatisfiedSurvey(S.a) && result?.reviewEligible !== false;
-    storeCompletion(Date.now(), showReview);
+    const followUpInfo = !showReview && result?.needsFollowUp && result?.feedbackId && result?.followUpToken
+      ? { feedbackId: result.feedbackId, followUpToken: result.followUpToken, saved: false, maskedPhone: '' }
+      : null;
+    storeCompletion(Date.now(), showReview, followUpInfo);
     renderSubmitting(100, g(U.completionTitle));
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, 900 - (Date.now() - startedAt))));
-    renderComplete(showReview);
+    renderComplete(showReview, followUpInfo);
   } catch (error) {
     console.error('Feedback submission failed:', error);
     clearInterval(progressTimer);
@@ -3002,6 +3213,16 @@ function feedbacksUI() {
     });
   }
 
+  if (feedbackFollowUpFilter === 'with_phone') {
+    R = R.filter((r) => Boolean(r.patientPhone || r.patientFollowUpOptIn));
+  } else if (feedbackFollowUpFilter === 'pending') {
+    R = R.filter((r) => r.followUpStatus === 'pending' || (Boolean(r.patientPhone) && r.followUpStatus === 'none'));
+  } else if (feedbackFollowUpFilter === 'discussed') {
+    R = R.filter((r) => r.followUpStatus === 'discussed');
+  } else if (feedbackFollowUpFilter === 'sent') {
+    R = R.filter((r) => r.followUpStatus === 'sent');
+  }
+
   if (feedbackSearchQuery.trim()) {
     const q = feedbackSearchQuery.trim().toLowerCase();
     R = R.filter((r) => {
@@ -3011,7 +3232,10 @@ function feedbacksUI() {
       const matchId = (r.id || '').toLowerCase().includes(q);
       const matchLang = (r.l || '').toLowerCase().includes(q);
       const matchReason = (r.reason || '').toLowerCase().includes(q);
-      return matchDept || matchQ9 || matchQ10 || matchId || matchLang || matchReason;
+      const matchAssignee = (r.assignedToName || '').toLowerCase().includes(q);
+      const matchNotes = (r.committeeNotes || '').toLowerCase().includes(q);
+      const matchBrief = (r.aiBrief || '').toLowerCase().includes(q);
+      return matchDept || matchQ9 || matchQ10 || matchId || matchLang || matchReason || matchAssignee || matchNotes || matchBrief;
     });
   }
 
@@ -3043,12 +3267,16 @@ function feedbacksUI() {
   const flaggedCount = dateFiltered.filter((r) => feedbackAlerts.some((a) => a.feedback_id === r.id) || r.urgent).length;
   const unackCount = dateFiltered.filter((r) => feedbackAlerts.some((a) => a.feedback_id === r.id && !a.acknowledged_at && a.status !== 'failed')).length;
   const failedCount = dateFiltered.filter((r) => feedbackAlerts.some((a) => a.feedback_id === r.id && a.status === 'failed')).length;
+  const followUpPhoneCount = dateFiltered.filter((r) => Boolean(r.patientPhone || r.patientFollowUpOptIn)).length;
+  const followUpPendingCount = dateFiltered.filter((r) => r.followUpStatus === 'pending' || (Boolean(r.patientPhone) && r.followUpStatus === 'none')).length;
+  const followUpDiscussedCount = dateFiltered.filter((r) => r.followUpStatus === 'discussed').length;
+  const followUpSentCount = dateFiltered.filter((r) => r.followUpStatus === 'sent').length;
 
   const controlsHtml = `
     <div class="fb-controls-bar">
       <div class="fb-search-wrap">
         <i class='bx bx-search'></i>
-        <input type="search" placeholder="Search comments, service, or submission ID…" value="${esc(feedbackSearchQuery)}" oninput="feedbackSearchQuery=this.value;feedbackPage=1;admin()">
+        <input type="search" placeholder="Search comments, service, assignee, or submission ID…" value="${esc(feedbackSearchQuery)}" oninput="feedbackSearchQuery=this.value;feedbackPage=1;admin()">
       </div>
       <select class="fb-select" onchange="feedbackServiceFilter=this.value;feedbackPage=1;admin()" aria-label="Filter by department">
         ${deptOptions}
@@ -3080,6 +3308,14 @@ function feedbacksUI() {
         <button class="date-pill ${feedbackAlertFilter === 'unacknowledged' ? 'active unack-pill-active' : ''}" onclick="feedbackAlertFilter=feedbackAlertFilter==='unacknowledged'?'all':'unacknowledged';feedbackPage=1;admin()"><i class='bx bx-time'></i> Unacknowledged (${unackCount})</button>
         <button class="date-pill ${feedbackAlertFilter === 'failed' ? 'active failed-pill-active' : ''}" onclick="feedbackAlertFilter=feedbackAlertFilter==='failed'?'all':'failed';feedbackPage=1;admin()"><i class='bx bx-error-circle'></i> Delivery Failed (${failedCount})</button>
       </div>
+      <div class="fb-alert-chips-row">
+        <span style="font-size:12px;font-weight:700;color:var(--ink-2);margin-right:4px"><i class='bx bx-conversation' style="color:#0f766e"></i> Patient Follow-Up:</span>
+        <button class="date-pill ${feedbackFollowUpFilter === 'all' ? 'active' : ''}" onclick="feedbackFollowUpFilter='all';feedbackPage=1;admin()">All</button>
+        <button class="date-pill ${feedbackFollowUpFilter === 'with_phone' ? 'active fu-pill-phone' : ''}" onclick="feedbackFollowUpFilter=feedbackFollowUpFilter==='with_phone'?'all':'with_phone';feedbackPage=1;admin()"><i class='bx bx-phone-call'></i> Has Phone (${followUpPhoneCount})</button>
+        <button class="date-pill ${feedbackFollowUpFilter === 'pending' ? 'active fu-pill-pending' : ''}" onclick="feedbackFollowUpFilter=feedbackFollowUpFilter==='pending'?'all':'pending';feedbackPage=1;admin()"><i class='bx bx-time-five'></i> Awaiting Discussion (${followUpPendingCount})</button>
+        <button class="date-pill ${feedbackFollowUpFilter === 'discussed' ? 'active fu-pill-discussed' : ''}" onclick="feedbackFollowUpFilter=feedbackFollowUpFilter==='discussed'?'all':'discussed';feedbackPage=1;admin()"><i class='bx bx-check-circle'></i> Discussed (${followUpDiscussedCount})</button>
+        <button class="date-pill ${feedbackFollowUpFilter === 'sent' ? 'active fu-pill-sent' : ''}" onclick="feedbackFollowUpFilter=feedbackFollowUpFilter==='sent'?'all':'sent';feedbackPage=1;admin()"><i class='bx bx-send'></i> Follow-Up Sent (${followUpSentCount})</button>
+      </div>
     </div>`;
 
   const itemsHtml = pageItems.length ? pageItems.map((r, idx) => {
@@ -3106,6 +3342,23 @@ function feedbacksUI() {
     const urgentBadge = r.urgent
       ? `<span class="urgent-item-tag"><i class='bx bxs-bell-ring bx-tada'></i> URGENT ACTION</span>`
       : '';
+    const hasPatientPhone = Boolean(r.patientPhone || r.patientFollowUpOptIn);
+    const showFollowUpAction = hasPatientPhone || isNeedsAttention || (sScore != null && sScore <= 2) || r.followUpStatus !== 'none';
+    const followUpPhoneBadge = hasPatientPhone
+      ? `<span class="badge-followup-phone"><i class='bx bx-phone-call'></i> Patient Requested SMS</span>`
+      : '';
+    const followUpStatusBadge = r.followUpStatus === 'sent'
+      ? `<span class="badge-followup-status status-sent"><i class='bx bx-check-double'></i> Follow-Up SMS Sent</span>`
+      : r.followUpStatus === 'discussed'
+        ? `<span class="badge-followup-status status-discussed"><i class='bx bx-conversation'></i> Discussed${r.assignedToName ? ` • ${esc(r.assignedToName)}` : ''}</span>`
+        : showFollowUpAction
+          ? `<span class="badge-followup-status status-pending"><i class='bx bx-time-five'></i> Awaiting Discussion</span>`
+          : '';
+    const followUpBtnLabel = r.followUpStatus === 'sent'
+      ? 'View Follow-Up'
+      : r.followUpStatus === 'discussed'
+        ? (hasPatientPhone ? 'Review & Send SMS' : 'View Discussion')
+        : 'Discuss & Follow-Up';
     const cat = r.a?.cat === 0 ? 'New Patient' : r.a?.cat === 1 ? 'Returning Patient' : '';
     const catBadge = cat ? `<span class="cohort-badge ${r.a?.cat === 0 ? 'new' : 'ret'}" style="margin-left:6px">${cat}</span>` : '';
     const timeSlot = r.a?.time != null ? Q.time.o[r.a.time]?.[0] : '';
@@ -3120,7 +3373,7 @@ function feedbacksUI() {
       ${r.urgent ? `<div class="urgent-banner"><i class='bx bxs-bell-ring'></i> <strong>URGENT ATTENTION REQUIRED:</strong> ${esc(r.reason || 'Flagged for immediate review')}</div>` : ''}
       <div class="fb-meta">
         <span><b>#${globalIdx} • ${esc(r.dn || 'OPD Service')}</b> ${catBadge} ${timeSlot ? `• <small>${esc(timeSlot)}</small>` : ''}</span>
-        <span class="fb-meta-right">${hasAlerts && !isAllAcked ? `<button class="adm-btn adm-btn-ack" onclick="event.stopPropagation();acknowledgeAlert('${r.id}')" title="Acknowledge this feedback"><i class='bx bx-check-double'></i> Acknowledge</button>` : isAllAcked ? `<span class="badge-ack"><i class='bx bx-check-circle'></i> Acknowledged</span>` : ''}<span class="fb-view-hint"><i class='bx bx-expand-alt'></i> View details</span><i class='bx bx-calendar'></i> ${esc(timeStr)} ${safeId ? `<button class="adm-btn danger" onclick="event.stopPropagation();deleteFeedback('${safeId}')" onkeydown="event.stopPropagation()">Delete feedback</button>` : ''}</span>
+        <span class="fb-meta-right">${showFollowUpAction ? `<button class="adm-btn adm-btn-followup" onclick="event.stopPropagation();openFeedbackDetail(${respIdx}, ${globalIdx}, { focusFollowUp: true })" onkeydown="event.stopPropagation()"><i class='bx bx-message-square-check'></i> ${followUpBtnLabel}</button>` : ''}${hasAlerts && !isAllAcked ? `<button class="adm-btn adm-btn-ack" onclick="event.stopPropagation();acknowledgeAlert('${r.id}')" title="Acknowledge this feedback"><i class='bx bx-check-double'></i> Acknowledge</button>` : isAllAcked ? `<span class="badge-ack"><i class='bx bx-check-circle'></i> Acknowledged</span>` : ''}<span class="fb-view-hint"><i class='bx bx-expand-alt'></i> View details</span><i class='bx bx-calendar'></i> ${esc(timeStr)} ${safeId ? `<button class="adm-btn danger" onclick="event.stopPropagation();deleteFeedback('${safeId}')" onkeydown="event.stopPropagation()">Delete feedback</button>` : ''}</span>
       </div>
       <div style="margin:8px 0;display:flex;align-items:center;flex-wrap:wrap;gap:8px">
         ${attentionBadge}
@@ -3128,6 +3381,8 @@ function feedbacksUI() {
         ${urgentBadge}
         ${scoreBadge}
         ${sentimentBadge}
+        ${followUpPhoneBadge}
+        ${followUpStatusBadge}
         <span class="hint" style="font-size:12px;margin:0">Lang: ${esc((r.detectedLang || r.l || 'en').toUpperCase())}</span>
         ${r.analysisSource ? `<span class="analysis-source-tag">${esc(r.analysisSource === 'llm' ? 'Gemini' : 'Fallback')}</span>` : ''}
       </div>
@@ -3175,7 +3430,7 @@ function feedbacksUI() {
         </div>`;
     }).join('')}
     </div>`;
-  }).join('') : `<div style="text-align:center;padding:32px 16px"><p class="hint">No feedback submissions match your active filter criteria.</p><button class="adm-btn" onclick="feedbackSearchQuery='';feedbackServiceFilter='all';feedbackRatingFilter='all';feedbackUrgentFilter='all';feedbackSentimentFilter='all';feedbackLanguageFilter='all';cohortFilter='all';setDateFilter('all');">Reset all filters</button></div>`;
+  }).join('') : `<div style="text-align:center;padding:32px 16px"><p class="hint">No feedback submissions match your active filter criteria.</p><button class="adm-btn" onclick="feedbackSearchQuery='';feedbackServiceFilter='all';feedbackRatingFilter='all';feedbackUrgentFilter='all';feedbackSentimentFilter='all';feedbackLanguageFilter='all';feedbackAlertFilter='all';feedbackFollowUpFilter='all';cohortFilter='all';setDateFilter('all');">Reset all filters</button></div>`;
 
   return dateBarHtml + `<div class="card">
     <div class="filter-bar">
@@ -3204,10 +3459,12 @@ function feedbackAnswerTone(key, idx) {
   return '';
 }
 
-function openFeedbackDetail(respIdx, displayNum) {
+function openFeedbackDetail(respIdx, displayNum, options = {}) {
   const r = feedbackResponses[respIdx];
   const dialog = $('feedback-detail-dialog');
   if (!r || !dialog || typeof dialog.showModal !== 'function') return;
+  activeDetailFeedbackId = r.id;
+  activeDetailDisplayNum = displayNum;
   const a = r.a || {};
   const opt = (k) => (a[k] != null ? Q[k].o[a[k]]?.[0] || '–' : null);
   const multi = (k) => (Array.isArray(a[k]) ? a[k].map((i) => Q[k].o[i]?.[0]).filter(Boolean) : []);
@@ -3267,6 +3524,7 @@ function openFeedbackDetail(respIdx, displayNum) {
       ${r.reason ? `<div class="fbd-reason-box"><i class='bx bx-info-circle'></i> <span><strong>Analysis Reason:</strong> ${esc(r.reason)}</span></div>` : ''}
       ${r.signals && r.signals.length ? `<div class="fbd-signals-row"><span class="fbd-signals-label">Triggered Signals:</span> ${r.signals.map((s) => `<span class="fbd-signal-chip">${esc(s)}</span>`).join('')}</div>` : ''}
     </section>
+    ${renderFollowUpWorkflowSection(r)}
     ${(() => {
       const itemAlerts = feedbackAlerts.filter((a) => a.feedback_id === r.id);
       if (!itemAlerts.length) return '';
@@ -3334,13 +3592,470 @@ function openFeedbackDetail(respIdx, displayNum) {
     delBtn.onclick = safeId ? () => { closeFeedbackDetail(); deleteFeedback(safeId); } : null;
   }
   dialog.showModal();
-  const inner = dialog.querySelector('.chart-dialog-inner');
-  if (inner) inner.scrollTop = 0;
+  const inner = dialog.querySelector ? dialog.querySelector('.chart-dialog-inner') : null;
+  if (options && options.focusFollowUp) {
+    const fuSection = $('fbd-followup-section');
+    if (fuSection && typeof fuSection.scrollIntoView === 'function') {
+      setTimeout(() => fuSection.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+    } else if (inner) {
+      inner.scrollTop = 0;
+    }
+  } else if (inner) {
+    inner.scrollTop = 0;
+  }
 }
 
 function closeFeedbackDetail() {
+  activeDetailFeedbackId = null;
+  activeDetailDisplayNum = null;
   const dialog = $('feedback-detail-dialog');
   if (dialog?.open) dialog.close();
+}
+
+function getAssigneeOptionsForRecord(r) {
+  const seen = new Map();
+  const addOpt = (id, name, username) => {
+    const cleanId = String(id || '').trim();
+    const cleanName = String(name || username || '').trim();
+    if (!cleanId && !cleanName) return;
+    const key = cleanId || cleanName.toLowerCase();
+    if (!seen.has(key)) {
+      seen.set(key, { id: cleanId || key, name: cleanName || cleanId, username: username || '' });
+    }
+  };
+  (Array.isArray(dashboardAssignees) ? dashboardAssignees : []).forEach((u) => addOpt(u.id, u.name, u.username));
+  if (adminSession?.user) {
+    addOpt(adminSession.user.id, adminSession.user.name, adminSession.user.username);
+  }
+  if (r?.assignedToUserId || r?.assignedToName) {
+    addOpt(r.assignedToUserId, r.assignedToName, '');
+  }
+  return Array.from(seen.values());
+}
+
+function renderFollowUpWorkflowSection(r, extra = {}) {
+  const safeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.id) ? r.id : '';
+  const langNames = { en: 'English', fr: 'Français', rw: 'Kinyarwanda' };
+  const langLabel = langNames[r.l] || 'English';
+  const assignees = getAssigneeOptionsForRecord(r);
+  const selectedAssigneeId = r.assignedToUserId || adminSession?.user?.id || assignees[0]?.id || '';
+  const selectedAssigneeName = r.assignedToName
+    || assignees.find((a) => a.id === selectedAssigneeId)?.name
+    || adminSession?.user?.name
+    || 'Assigned Account Holder';
+
+  const statusMeta = r.followUpStatus === 'sent'
+    ? { cls: 'status-sent', icon: 'bx-check-double', label: 'Follow-Up SMS Sent' }
+    : r.followUpStatus === 'discussed'
+      ? { cls: 'status-discussed', icon: 'bx-conversation', label: 'Discussed by Committee' }
+      : (r.followUpStatus === 'pending' || r.patientPhone || r.urgent)
+        ? { cls: 'status-pending', icon: 'bx-time-five', label: 'Awaiting Discussion' }
+        : { cls: 'status-none', icon: 'bx-message-square-dots', label: 'Optional Follow-Up' };
+
+  const analysis = r.aiResponseAnalysis && typeof r.aiResponseAnalysis === 'object' ? r.aiResponseAnalysis : null;
+  const briefIssues = Array.isArray(extra.keyIssues) ? extra.keyIssues : [];
+  const briefRecAction = typeof extra.recommendedAction === 'string' ? extra.recommendedAction : '';
+  const draftSmsValue = r.followUpSmsDraft || r.followUpSmsText || '';
+  const smsLen = draftSmsValue.length;
+  const smsSegments = smsLen === 0 ? 0 : smsLen <= 160 ? 1 : Math.ceil(smsLen / 153);
+  const isMockSent = String(r.followUpMessageId || '').startsWith('mock_');
+  const canPersist = Boolean(safeId);
+
+  const contactBanner = r.patientPhone
+    ? `<div class="fu-contact-banner has-phone">
+        <div class="fu-contact-icon"><i class='bx bx-phone-call'></i></div>
+        <div class="fu-contact-copy">
+          <strong>Patient opted in for SMS follow-up: <code>${esc(r.patientPhone)}</code></strong>
+          <span>Follow-up SMS will be drafted in <b>${esc(langLabel)}</b> and prompted for confirmation after committee discussion &amp; AI analysis.</span>
+        </div>
+      </div>`
+    : `<div class="fu-contact-banner no-phone">
+        <div class="fu-contact-icon"><i class='bx bx-shield-quarter'></i></div>
+        <div class="fu-contact-copy">
+          <strong>Anonymous submission (no patient phone number provided)</strong>
+          <span>You can still assign an account holder, generate an AI brief, record committee discussion notes, and analyze your response for internal quality tracking.</span>
+        </div>
+      </div>`;
+
+  const assigneeSelectHtml = assignees.length
+    ? assignees.map((u) => {
+      const label = u.username && u.name && u.username !== u.name ? `${u.name} (@${u.username})` : u.name;
+      return `<option value="${esc(u.id)}" data-name="${esc(u.name)}"${u.id === selectedAssigneeId ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('')
+    : `<option value="${esc(selectedAssigneeId)}" data-name="${esc(selectedAssigneeName)}" selected>${esc(selectedAssigneeName)}</option>`;
+
+  const briefHtml = r.aiBrief
+    ? `<div class="fu-brief-card" id="fu-brief-box">
+        <div class="fu-card-head">
+          <span><i class='bx bx-sparkles'></i> <strong>AI Brief for ${esc(selectedAssigneeName)}</strong></span>
+          <span class="fu-tag">Concise Summary</span>
+        </div>
+        <p class="fu-brief-text">${esc(r.aiBrief)}</p>
+        ${briefIssues.length ? `<div class="fu-brief-issues"><span>Key issues:</span> ${briefIssues.map((it) => `<span class="fbd-signal-chip">${esc(it)}</span>`).join('')}</div>` : ''}
+        ${briefRecAction ? `<div class="fu-brief-action"><i class='bx bx-bullseye'></i> <span><strong>Recommended focus:</strong> ${esc(briefRecAction)}</span></div>` : ''}
+      </div>`
+    : `<div class="fu-brief-empty" id="fu-brief-box">
+        <i class='bx bx-sparkles'></i>
+        <span>Click <strong>Generate AI Brief</strong> (or mark as discussed) to create a concise AI brief of the patient’s feedback and committee notes for the assigned account holder.</span>
+      </div>`;
+
+  const analysisHtml = analysis ? (() => {
+    const isReady = analysis.verdict === 'ready';
+    const score = Number.isFinite(Number(analysis.score)) ? Number(analysis.score) : null;
+    const strengths = Array.isArray(analysis.strengths) ? analysis.strengths : [];
+    const suggestions = Array.isArray(analysis.suggestions) ? analysis.suggestions : [];
+    return `<div class="fu-analysis-card ${isReady ? 'verdict-ready' : 'verdict-improve'}" id="fu-analysis-box">
+      <div class="fu-card-head">
+        <span><i class='bx bx-analyse'></i> <strong>AI Analysis of Committee Response</strong></span>
+        <div class="fu-analysis-badges">
+          <span class="fu-verdict-pill ${isReady ? 'ready' : 'improve'}"><i class='bx ${isReady ? 'bx-check-circle' : 'bx-error-circle'}'></i> ${isReady ? 'Ready to Send' : 'Needs Improvement'}</span>
+          ${score !== null ? `<span class="fu-score-pill">${score}/100</span>` : ''}
+          ${analysis.source ? `<span class="analysis-source-tag">${esc(analysis.source === 'llm' ? 'Gemini AI' : 'Smart Analysis')}</span>` : ''}
+        </div>
+      </div>
+      ${analysis.summary ? `<p class="fu-analysis-summary">${esc(analysis.summary)}</p>` : ''}
+      ${strengths.length ? `<ul class="fu-analysis-list is-good">${strengths.map((s) => `<li><i class='bx bx-check'></i> <span>${esc(s)}</span></li>`).join('')}</ul>` : ''}
+      ${suggestions.length ? `<ul class="fu-analysis-list is-tip">${suggestions.map((s) => `<li><i class='bx bx-bulb'></i> <span>${esc(s)}</span></li>`).join('')}</ul>` : ''}
+    </div>`;
+  })() : '';
+
+  const sentBannerHtml = r.followUpStatus === 'sent'
+    ? `<div class="fu-sent-banner">
+        <div class="fu-sent-head">
+          <span><i class='bx bx-check-double'></i> <strong>Follow-Up SMS Sent to Patient</strong></span>
+          <small>${r.followUpSentBy ? `By ${esc(r.followUpSentBy)}` : ''}${r.followUpSentAt ? ` • ${esc(new Date(r.followUpSentAt).toLocaleString())}` : ''}</small>
+        </div>
+        ${r.followUpSmsText ? `<div class="fu-sent-text">“${esc(r.followUpSmsText)}”</div>` : ''}
+        ${isMockSent ? `<div class="alert-error-hint" style="margin-top:8px"><i class='bx bx-test-tube'></i> <b>Dry-run mode:</b> This SMS was simulated (not sent via InTouch SMS). Set <code>ALERTS_DRY_RUN=false</code> on the server to send live SMS.</div>` : ''}
+      </div>`
+    : '';
+
+  const showSmsBox = Boolean(r.patientPhone || draftSmsValue);
+
+  return `<section class="fbd-section fbd-followup-section" id="fbd-followup-section">
+    <div class="fu-section-head">
+      <h4><i class='bx bx-conversation'></i> Committee Discussion, AI Brief &amp; Patient Follow-Up</h4>
+      <span class="badge-followup-status ${statusMeta.cls}"><i class='bx ${statusMeta.icon}'></i> ${statusMeta.label}</span>
+    </div>
+    ${contactBanner}
+    <div class="fu-step">
+      <div class="fu-step-label"><span class="fu-step-num">1</span> Assign Account Holder &amp; AI Brief</div>
+      <div class="fu-assignee-row">
+        <select id="fu-assignee-select" class="fu-select" aria-label="Assigned account holder" ${canPersist ? '' : 'disabled'}>
+          ${assigneeSelectHtml}
+        </select>
+        <button type="button" class="adm-btn" id="fu-brief-btn" onclick="generateFollowUpBrief('${esc(safeId)}')" ${canPersist ? '' : 'disabled'}>
+          <i class='bx bx-sparkles'></i> Generate AI Brief
+        </button>
+      </div>
+      ${briefHtml}
+    </div>
+    <div class="fu-step">
+      <div class="fu-step-label"><span class="fu-step-num">2</span> Committee Discussion &amp; Resolution Message</div>
+      <textarea id="fu-committee-notes" class="fu-textarea" rows="3" maxlength="2000" placeholder="Enter what the committee or assigned account holder discussed, the action taken, and the resolution to share back with the patient..." ${canPersist ? '' : 'disabled'}>${esc(r.committeeNotes || '')}</textarea>
+      ${r.discussedAt ? `<div class="fu-meta-note"><i class='bx bx-check-circle'></i> Marked as discussed by <strong>${esc(r.discussedBy || 'Committee')}</strong> on ${esc(new Date(r.discussedAt).toLocaleString())}</div>` : ''}
+      <div class="fu-actions-row">
+        <button type="button" class="adm-btn primary" id="fu-discuss-btn" onclick="markDiscussedAndAnalyze('${esc(safeId)}')" ${canPersist ? '' : 'disabled'}>
+          <i class='bx bx-check-shield'></i> ${r.followUpStatus === 'discussed' || r.followUpStatus === 'sent' ? 'Update Discussion &amp; Analyze with AI' : 'Mark as Discussed &amp; Analyze with AI'}
+        </button>
+        <button type="button" class="adm-btn" id="fu-analyze-btn" onclick="analyzeFollowUpResponse('${esc(safeId)}')" ${canPersist ? '' : 'disabled'}>
+          <i class='bx bx-analyse'></i> Analyze Response
+        </button>
+      </div>
+    </div>
+    ${analysisHtml}
+    ${showSmsBox ? `<div class="fu-step fu-sms-step">
+      <div class="fu-step-label"><span class="fu-step-num">3</span> Patient Follow-Up SMS (${esc(langLabel)} • GSM-Safe)</div>
+      <textarea id="fu-sms-draft" class="fu-textarea fu-sms-textarea" rows="3" maxlength="320" placeholder="AI will draft a concise, empathetic SMS here once you analyze the committee message, or you can write one directly..." oninput="updateFollowUpSmsCounter()" ${canPersist ? '' : 'disabled'}>${esc(draftSmsValue)}</textarea>
+      <div class="fu-sms-footer">
+        <span class="fu-sms-chars" id="fu-sms-chars">${smsLen} / 320 chars${smsSegments ? ` • ${smsSegments} SMS` : ''}</span>
+        <button type="button" class="adm-btn adm-btn-send-sms" id="fu-send-btn" onclick="promptSendPatientSms('${esc(safeId)}')" ${(!canPersist || !r.patientPhone) ? 'disabled' : ''}>
+          <i class='bx bx-paper-plane'></i> ${r.followUpStatus === 'sent' ? 'Send Follow-Up SMS Again' : 'Review &amp; Send SMS to Patient'}
+        </button>
+      </div>
+    </div>` : ''}
+    ${sentBannerHtml}
+    <div id="fu-inline-status" class="fu-inline-status" role="status" aria-live="polite" hidden></div>
+  </section>`;
+}
+
+function updateFollowUpSmsCounter() {
+  const input = $('fu-sms-draft');
+  const counter = $('fu-sms-chars');
+  if (!input || !counter) return;
+  const len = String(input.value || '').length;
+  const segs = len === 0 ? 0 : len <= 160 ? 1 : Math.ceil(len / 153);
+  counter.textContent = `${len} / 320 chars${segs ? ` • ${segs} SMS` : ''}`;
+}
+
+function setFollowUpInlineStatus(message, tone = 'info') {
+  const el = $('fu-inline-status');
+  if (!el) return;
+  if (!message) {
+    el.hidden = true;
+    el.textContent = '';
+    el.className = 'fu-inline-status';
+    return;
+  }
+  el.hidden = false;
+  el.className = `fu-inline-status tone-${tone}`;
+  el.innerHTML = `<i class='bx ${tone === 'danger' ? 'bx-error-circle' : tone === 'success' ? 'bx-check-circle' : 'bx-loader-alt bx-spin'}'></i> <span>${esc(message)}</span>`;
+}
+
+function readFollowUpFormValues(r) {
+  const select = $('fu-assignee-select');
+  let assignedToUserId = r?.assignedToUserId || adminSession?.user?.id || '';
+  let assignedToName = r?.assignedToName || adminSession?.user?.name || adminSession?.user?.username || 'Account Holder';
+  if (select && select.value) {
+    assignedToUserId = select.value;
+    const selectedOpt = select.options?.[select.selectedIndex];
+    assignedToName = selectedOpt?.dataset?.name || selectedOpt?.textContent || assignedToName;
+  }
+  const notesEl = $('fu-committee-notes');
+  const committeeNotes = notesEl ? String(notesEl.value || '').trim() : (r?.committeeNotes || '');
+  const smsEl = $('fu-sms-draft');
+  const smsText = smsEl ? String(smsEl.value || '').trim() : (r?.followUpSmsDraft || r?.followUpSmsText || '');
+  return { assignedToUserId, assignedToName, committeeNotes, smsText };
+}
+
+function syncFeedbackRecord(updatedRow, extra = {}) {
+  if (!updatedRow || !updatedRow.id) return null;
+  const mapped = toFeedbackResponse(updatedRow);
+  const idx = feedbackResponses.findIndex((item) => item.id === mapped.id);
+  if (idx >= 0) feedbackResponses[idx] = mapped;
+  else feedbackResponses.push(mapped);
+  const existingSection = $('fbd-followup-section');
+  if (existingSection && activeDetailFeedbackId === mapped.id) {
+    existingSection.outerHTML = renderFollowUpWorkflowSection(mapped, extra);
+  }
+  if (tab === 'feedbacks') admin();
+  return mapped;
+}
+
+function setFollowUpButtonsDisabled(disabled) {
+  ['fu-brief-btn', 'fu-discuss-btn', 'fu-analyze-btn', 'fu-send-btn'].forEach((btnId) => {
+    const btn = $(btnId);
+    if (btn) btn.disabled = disabled;
+  });
+}
+
+async function generateFollowUpBrief(feedbackId) {
+  if (!feedbackId || followUpBusy) return;
+  const r = feedbackResponses.find((item) => item.id === feedbackId);
+  if (!r) return;
+  const form = readFollowUpFormValues(r);
+  followUpBusy = true;
+  setFollowUpButtonsDisabled(true);
+  setFollowUpInlineStatus(`Generating AI brief for ${form.assignedToName}…`, 'info');
+  try {
+    const res = await apiRequest(`/api/responses/${encodeURIComponent(feedbackId)}/followup/brief`, 'POST', {
+      assignedToUserId: form.assignedToUserId,
+      assignedToName: form.assignedToName,
+      committeeNotes: form.committeeNotes
+    });
+    syncFeedbackRecord(res.feedback, {
+      keyIssues: res.keyIssues,
+      recommendedAction: res.recommendedAction
+    });
+    setFollowUpInlineStatus(`AI brief ready for ${form.assignedToName}.`, 'success');
+  } catch (err) {
+    setFollowUpInlineStatus(err?.details?.message || err?.message || 'Could not generate AI brief.', 'danger');
+  } finally {
+    followUpBusy = false;
+    setFollowUpButtonsDisabled(false);
+    const updated = feedbackResponses.find((item) => item.id === feedbackId);
+    const sendBtn = $('fu-send-btn');
+    if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
+  }
+}
+
+async function markDiscussedAndAnalyze(feedbackId) {
+  if (!feedbackId || followUpBusy) return;
+  const r = feedbackResponses.find((item) => item.id === feedbackId);
+  if (!r) return;
+  const form = readFollowUpFormValues(r);
+  followUpBusy = true;
+  setFollowUpButtonsDisabled(true);
+  setFollowUpInlineStatus('Marking as discussed and running AI analysis on feedback & committee message…', 'info');
+  try {
+    const res = await apiRequest(`/api/responses/${encodeURIComponent(feedbackId)}/followup/discuss`, 'PATCH', {
+      assignedToUserId: form.assignedToUserId,
+      assignedToName: form.assignedToName,
+      committeeNotes: form.committeeNotes
+    });
+    const updated = syncFeedbackRecord(res.feedback);
+    followUpBusy = false;
+    setFollowUpButtonsDisabled(false);
+    const sendBtn = $('fu-send-btn');
+    if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
+
+    if (res.canSendSms && (res.draftSms || updated?.followUpSmsDraft)) {
+      await promptSendPatientSms(feedbackId, {
+        autoPrompted: true,
+        analysis: res.analysis,
+        draftSms: res.draftSms || updated?.followUpSmsDraft
+      });
+    } else if (res.canSendSms) {
+      setFollowUpInlineStatus('Marked as discussed. Enter a resolution message and run Analyze Response to draft the patient SMS.', 'success');
+    } else {
+      setFollowUpInlineStatus('Marked as discussed and analyzed. (This patient did not leave a phone number for SMS follow-up.)', 'success');
+    }
+  } catch (err) {
+    followUpBusy = false;
+    setFollowUpButtonsDisabled(false);
+    setFollowUpInlineStatus(err?.details?.message || err?.message || 'Could not mark feedback as discussed.', 'danger');
+  }
+}
+
+async function analyzeFollowUpResponse(feedbackId) {
+  if (!feedbackId || followUpBusy) return;
+  const r = feedbackResponses.find((item) => item.id === feedbackId);
+  if (!r) return;
+  const form = readFollowUpFormValues(r);
+  if (!form.committeeNotes) {
+    setFollowUpInlineStatus('Please enter the committee discussion or resolution message before running AI analysis.', 'danger');
+    const notesEl = $('fu-committee-notes');
+    if (notesEl && typeof notesEl.focus === 'function') notesEl.focus();
+    return;
+  }
+  followUpBusy = true;
+  setFollowUpButtonsDisabled(true);
+  setFollowUpInlineStatus('Analyzing patient feedback and committee response with AI…', 'info');
+  try {
+    const res = await apiRequest(`/api/responses/${encodeURIComponent(feedbackId)}/followup/analyze`, 'POST', {
+      assignedToUserId: form.assignedToUserId,
+      assignedToName: form.assignedToName,
+      committeeNotes: form.committeeNotes
+    });
+    const updated = syncFeedbackRecord(res.feedback);
+    followUpBusy = false;
+    setFollowUpButtonsDisabled(false);
+    const sendBtn = $('fu-send-btn');
+    if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
+
+    if (res.canSendSms && (res.draftSms || updated?.followUpSmsDraft)) {
+      await promptSendPatientSms(feedbackId, {
+        autoPrompted: true,
+        analysis: res.analysis,
+        draftSms: res.draftSms || updated?.followUpSmsDraft
+      });
+    } else {
+      setFollowUpInlineStatus('AI response analysis complete.', 'success');
+    }
+  } catch (err) {
+    followUpBusy = false;
+    setFollowUpButtonsDisabled(false);
+    setFollowUpInlineStatus(err?.details?.message || err?.message || 'Could not analyze committee response.', 'danger');
+  }
+}
+
+async function promptSendPatientSms(feedbackId, options = {}) {
+  if (!feedbackId || followUpBusy) return;
+  const r = feedbackResponses.find((item) => item.id === feedbackId);
+  if (!r) return;
+  if (!r.patientPhone) {
+    setFollowUpInlineStatus('This patient did not leave a phone number for SMS follow-up.', 'danger');
+    return;
+  }
+  const form = readFollowUpFormValues(r);
+  const smsText = String(options.draftSms || form.smsText || r.followUpSmsDraft || r.followUpSmsText || '').trim();
+  if (!smsText) {
+    setFollowUpInlineStatus('Please draft or generate a follow-up SMS message before sending.', 'danger');
+    const smsEl = $('fu-sms-draft');
+    if (smsEl && typeof smsEl.focus === 'function') smsEl.focus();
+    return;
+  }
+
+  const analysis = options.analysis || r.aiResponseAnalysis || null;
+  const verdict = analysis?.verdict || 'ready';
+  const score = Number.isFinite(Number(analysis?.score)) ? Number(analysis.score) : null;
+  const topSuggestion = Array.isArray(analysis?.suggestions) && analysis.suggestions.length ? analysis.suggestions[0] : '';
+  const langNames = { en: 'English', fr: 'Français', rw: 'Kinyarwanda' };
+
+  const detailsHtml = `<div class="action-summary-card">
+    <div class="action-summary-row">
+      <span class="action-summary-label"><i class='bx bx-phone'></i> Patient Phone</span>
+      <span class="action-summary-val"><code>${esc(r.patientPhone)}</code> (${esc(langNames[r.l] || 'English')})</span>
+    </div>
+    <div class="action-summary-row">
+      <span class="action-summary-label"><i class='bx bx-user-check'></i> Assigned To</span>
+      <span class="action-summary-val">${esc(form.assignedToName)}</span>
+    </div>
+    ${analysis ? `<div class="action-summary-row">
+      <span class="action-summary-label"><i class='bx bx-analyse'></i> AI Evaluation</span>
+      <span class="action-summary-val">${verdict === 'ready' ? 'Ready to Send' : 'Needs Improvement'}${score !== null ? ` (${score}/100)` : ''}</span>
+    </div>` : ''}
+    ${r.aiBrief ? `<div class="fu-dialog-brief"><strong>AI Brief:</strong> ${esc(r.aiBrief)}</div>` : ''}
+    <div class="fu-dialog-sms-preview">
+      <span class="fu-dialog-sms-label"><i class='bx bx-message-rounded-dots'></i> Follow-Up SMS to Send</span>
+      <p>${esc(smsText)}</p>
+    </div>
+  </div>`;
+
+  const description = verdict === 'needs_improvement' && topSuggestion
+    ? `AI reviewed the committee message and suggests: ${topSuggestion} You can still send this SMS now or edit the draft first.`
+    : options.autoPrompted
+      ? 'AI has analyzed the patient’s feedback and the committee’s message, briefed the assigned account holder, and prepared this follow-up SMS. Send it to the patient now?'
+      : 'Confirm sending this follow-up SMS to the patient who opted in for updates.';
+
+  const confirmed = await showActionDialog({
+    icon: 'bx-paper-plane',
+    tone: verdict === 'needs_improvement' ? 'warning' : 'success',
+    badge: options.autoPrompted ? 'AI Analysis Complete • Prompt to Send' : 'Patient Follow-Up SMS',
+    title: 'Send Follow-Up SMS to Patient?',
+    description,
+    detailsHtml,
+    confirmLabel: 'Send SMS to Patient',
+    confirmIcon: 'bx-send',
+    cancelLabel: 'Edit Draft First'
+  });
+
+  if (!confirmed) {
+    const smsEl = $('fu-sms-draft');
+    if (smsEl && typeof smsEl.focus === 'function') smsEl.focus();
+    return;
+  }
+
+  followUpBusy = true;
+  setFollowUpButtonsDisabled(true);
+  setFollowUpInlineStatus('Sending follow-up SMS to patient…', 'info');
+  try {
+    const res = await apiRequest(`/api/responses/${encodeURIComponent(feedbackId)}/followup/send`, 'POST', {
+      smsText,
+      assignedToUserId: form.assignedToUserId,
+      assignedToName: form.assignedToName,
+      committeeNotes: form.committeeNotes
+    });
+    syncFeedbackRecord(res.feedback);
+    await showNoticeDialog({
+      icon: 'bx-check-double',
+      tone: 'success',
+      badge: res.dryRun ? 'Dry-Run Mode' : 'SMS Dispatched',
+      title: 'Follow-Up SMS Sent',
+      description: res.dryRun
+        ? 'The follow-up SMS was logged in dry-run mode (ALERTS_DRY_RUN is enabled on the server).'
+        : 'The follow-up SMS has been sent to the patient via InTouch SMS.',
+      detailsHtml: `<div class="action-summary-card">
+        <div class="action-summary-row">
+          <span class="action-summary-label"><i class='bx bx-phone'></i> Recipient</span>
+          <span class="action-summary-val"><code>${esc(res.maskedPhone || r.patientPhone)}</code></span>
+        </div>
+        <div class="action-summary-row">
+          <span class="action-summary-label"><i class='bx bx-hash'></i> Message ID</span>
+          <span class="action-summary-val"><code>${esc(String(res.messageId || 'sent'))}</code></span>
+        </div>
+        <div class="fu-dialog-sms-preview">
+          <span class="fu-dialog-sms-label">Message Sent</span>
+          <p>${esc(res.smsText || smsText)}</p>
+        </div>
+      </div>`
+    });
+  } catch (err) {
+    setFollowUpInlineStatus(err?.details?.message || err?.message || 'Could not send patient follow-up SMS.', 'danger');
+  } finally {
+    followUpBusy = false;
+    setFollowUpButtonsDisabled(false);
+  }
 }
 
 async function deleteFeedback(id) {
@@ -5456,7 +6171,7 @@ async function boot() {
   if (loadCompletion()) {
     if (s) s.remove();
     if (networkState !== 'online') renderNetworkBanner();
-    renderComplete(completedReviewEligible);
+    renderComplete(completedReviewEligible, completedFollowUp);
     return;
   }
   if (loadSurveyProgress()) {

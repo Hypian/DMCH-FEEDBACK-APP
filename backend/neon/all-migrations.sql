@@ -255,4 +255,28 @@ delete from public.staff_alert_contacts as c
 where c.user_id is not null
   and not exists (select 1 from public."user" as u where u.id = c.user_id);
 
+-- 11. Dissatisfied Patient Optional Phone Follow-Up & AI Committee Resolution Workflow
+alter table public.feedback_responses
+  add column if not exists patient_phone_e164 text,
+  add column if not exists patient_followup_opt_in boolean not null default false,
+  add column if not exists followup_status text not null default 'none'
+    check (followup_status in ('none', 'pending', 'discussed', 'sent')),
+  add column if not exists assigned_to_user_id text,
+  add column if not exists assigned_to_name text,
+  add column if not exists ai_brief text,
+  add column if not exists committee_notes text,
+  add column if not exists discussed_at timestamptz,
+  add column if not exists discussed_by text,
+  add column if not exists ai_response_analysis jsonb not null default '{}'::jsonb,
+  add column if not exists followup_sms_draft text,
+  add column if not exists followup_sms_text text,
+  add column if not exists followup_sent_at timestamptz,
+  add column if not exists followup_sent_by text,
+  add column if not exists followup_message_id text;
+
+create index if not exists idx_feedback_responses_followup_status
+  on public.feedback_responses (followup_status)
+  where followup_status <> 'none';
+
+
 
