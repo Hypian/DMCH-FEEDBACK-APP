@@ -7,6 +7,7 @@ import { needsAttention, isReviewEligible } from './alertRules.js';
 import { queueFeedbackAlerts, processPendingAlerts, processAlertEscalations, startAlertWorker, stopAlertWorker, sendAlert } from './alert-dispatcher.mjs';
 import { isValidEmail } from './services/mailer.js';
 import { formatIntouchRecipient, isValidIntouchPhone, isValidE164, sanitizeE164 } from './services/intouch.js';
+import { syncOutboxRecipientPhone } from './services/contact-sync.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -210,12 +211,10 @@ async function saveFeedback(body) {
       analysis
     );
 
-    const targetCategory = alertDecision.targetCategory || analysis.target_category || 'clinical';
-
     const inserted = await client.query(
       `insert into public.feedback_responses
-        (language, department_id, department_name, answers, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language, target_category)
-       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10, $11, $12)
+        (language, department_id, department_name, answers, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language)
+       values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10, $11)
        returning id`,
       [
         body.language,
@@ -228,31 +227,9 @@ async function saveFeedback(body) {
         analysis.reason,
         JSON.stringify(analysis.signals),
         analysis.analysis_source,
-        analysis.language,
-        targetCategory
+        analysis.language
       ]
-    ).catch(async () => {
-      // Fallback if target_category is not yet migrated in feedback_responses
-      return client.query(
-        `insert into public.feedback_responses
-          (language, department_id, department_name, answers, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language)
-         values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10, $11)
-         returning id`,
-        [
-          body.language,
-          body.departmentId,
-          labels[0],
-          JSON.stringify(body.answers),
-          session?.user?.id || null,
-          analysis.sentiment,
-          analysis.urgent,
-          analysis.reason,
-          JSON.stringify(analysis.signals),
-          analysis.analysis_source,
-          analysis.language
-        ]
-      );
-    });
+    );
 
     if (alertDecision.flag) {
       try {
@@ -411,7 +388,7 @@ return async function handleNeonApi(request, response, url) {
     if (!await requireApprovedAccount(request, response, pool, getAuthSession)) return true;
     const result = await pool.query(
       `select id, feedback_id, recipient_id, recipient_phone, coalesce(recipient_email, '') as recipient_email, recipient_name,
-              department_name, severity, coalesce(target_category, 'clinical') as target_category,
+              department_name, severity,
               coalesce(channel, case when severity in ('critical', 'high') then 'sms' else 'email' end) as channel,
               reason, detected_language, status,
               attempts, last_error, provider_message_id, created_at,
@@ -422,7 +399,7 @@ return async function handleNeonApi(request, response, url) {
     ).catch(async () => {
       return pool.query(
         `select id, feedback_id, recipient_id, recipient_phone, '' as recipient_email, recipient_name,
-                department_name, severity, 'clinical' as target_category, 'sms' as channel,
+                department_name, severity, 'sms' as channel,
                 reason, detected_language, status,
                 attempts, last_error, provider_message_id, created_at,
                 sent_at, delivered_at, read_at, acknowledged_at, acknowledged_by, escalated_at
@@ -470,18 +447,57 @@ return async function handleNeonApi(request, response, url) {
   if (pathname === '/api/admin/alert-contacts') {
     if (request.method === 'GET') {
       if (!await requireApprovedAccount(request, response, pool, getAuthSession)) return true;
+      // Ensure any active registered user accounts with a phone number appear in the contacts directory
+      await pool.query(
+        `insert into public.staff_alert_contacts
+          (user_id, name, phone_e164, department_id, role, is_duty_manager, alert_enabled, min_severity, target_category, sms_enabled, email_enabled)
+         select u.id,
+                coalesce(nullif(trim(u.name), ''), '@' || u.username, 'Hospital Staff'),
+                trim(u.phone),
+                null,
+                'Staff',
+                false,
+                true,
+                'normal',
+                'all',
+                true,
+                true
+         from public."user" as u
+         left join public.feedback_account_approvals as approval on approval.user_id = u.id
+         where coalesce(trim(u.phone), '') <> ''
+           and coalesce(approval.status, 'pending') not in ('deactivated', 'rejected')
+         on conflict (user_id) do nothing`
+      ).catch(() => {});
+
       const result = await pool.query(
-        `select id, name, phone_e164, coalesce(email, '') as email, department_id, department_name, role,
-                is_duty_manager, alert_enabled, min_severity,
-                coalesce(target_category, 'clinical') as target_category,
-                coalesce(sms_enabled, true) as sms_enabled, coalesce(email_enabled, true) as email_enabled,
-                whatsapp_opt_in_at, sms_opt_in_at, email_opt_in_at, created_at
-         from public.staff_alert_contacts
-         order by is_duty_manager desc, department_name asc, name asc`
+        `select c.id,
+                c.user_id,
+                coalesce(nullif(trim(u.name), ''), c.name) as name,
+                case
+                  when c.user_id is not null then coalesce(nullif(trim(u.phone), ''), c.phone_e164)
+                  else c.phone_e164
+                end as phone_e164,
+                coalesce(c.email, '') as email,
+                c.department_id,
+                c.department_name,
+                c.role,
+                c.is_duty_manager,
+                c.alert_enabled,
+                c.min_severity,
+                coalesce(c.sms_enabled, true) as sms_enabled,
+                coalesce(c.email_enabled, true) as email_enabled,
+                c.whatsapp_opt_in_at,
+                c.sms_opt_in_at,
+                c.email_opt_in_at,
+                c.created_at
+         from public.staff_alert_contacts as c
+         left join public."user" as u on u.id = c.user_id
+         where c.user_id is null or u.id is not null
+         order by c.is_duty_manager desc, c.department_name asc, name asc`
       ).catch(async () => {
         return pool.query(
           `select id, name, phone_e164, coalesce(email, '') as email, department_id, department_name, role,
-                  is_duty_manager, alert_enabled, min_severity, 'clinical' as target_category,
+                  is_duty_manager, alert_enabled, min_severity,
                   coalesce(sms_enabled, true) as sms_enabled, coalesce(email_enabled, true) as email_enabled,
                   whatsapp_opt_in_at, sms_opt_in_at, email_opt_in_at, created_at
            from public.staff_alert_contacts
@@ -489,7 +505,7 @@ return async function handleNeonApi(request, response, url) {
         ).catch(async () => {
           return pool.query(
             `select id, name, phone_e164, '' as email, department_id, department_name, role,
-                    is_duty_manager, alert_enabled, min_severity, 'clinical' as target_category,
+                    is_duty_manager, alert_enabled, min_severity,
                     true as sms_enabled, true as email_enabled,
                     whatsapp_opt_in_at, null as sms_opt_in_at, null as email_opt_in_at, created_at
              from public.staff_alert_contacts
@@ -540,8 +556,7 @@ return async function handleNeonApi(request, response, url) {
 
       const optIn = body.opt_in !== false ? new Date().toISOString() : null;
       const minSeverity = ['normal', 'high', 'critical'].includes(body.min_severity) ? body.min_severity : 'normal';
-      const validCategories = ['clinical', 'public_relations', 'managing_director', 'all'];
-      const targetCategory = validCategories.includes(body.target_category) ? body.target_category : 'clinical';
+      const targetCategory = 'all';
 
       let deptName = null;
       if (body.department_id) {
@@ -554,8 +569,8 @@ return async function handleNeonApi(request, response, url) {
 
       let contactId = body.id;
       if (contactId) {
-        // Update existing contact
-        await pool.query(
+        // Update existing contact and keep any linked user account phone in sync
+        const updatedContact = await pool.query(
           `update public.staff_alert_contacts
            set name = $1, phone_e164 = $2, email = $3, department_id = $4, department_name = $5,
                role = $6, is_duty_manager = $7, alert_enabled = $8, min_severity = $9,
@@ -563,7 +578,8 @@ return async function handleNeonApi(request, response, url) {
                sms_opt_in_at = coalesce(sms_opt_in_at, $13::timestamptz),
                email_opt_in_at = coalesce(email_opt_in_at, $13::timestamptz),
                updated_at = now()
-           where id = $14`,
+           where id = $14
+           returning id, user_id`,
           [
             body.name.trim(),
             phone,
@@ -590,7 +606,8 @@ return async function handleNeonApi(request, response, url) {
                  sms_opt_in_at = coalesce(sms_opt_in_at, $12::timestamptz),
                  email_opt_in_at = coalesce(email_opt_in_at, $12::timestamptz),
                  updated_at = now()
-             where id = $13`,
+             where id = $13
+             returning id, user_id`,
             [
               body.name.trim(),
               phone,
@@ -613,11 +630,21 @@ return async function handleNeonApi(request, response, url) {
                set name = $1, phone_e164 = $2, department_id = $3, department_name = $4,
                    role = $5, is_duty_manager = $6, alert_enabled = $7, min_severity = $8,
                    updated_at = now()
-               where id = $9`,
+               where id = $9
+               returning id`,
               [body.name.trim(), phone, body.department_id || null, deptName, (body.role || 'staff').trim(), Boolean(body.is_duty_manager), body.alert_enabled !== false, minSeverity, contactId]
             );
           });
         });
+
+        const linkedUserId = updatedContact?.rows?.[0]?.user_id;
+        if (linkedUserId) {
+          await pool.query(
+            'update public."user" set phone = $1 where id = $2',
+            [phone || '', linkedUserId]
+          ).catch(() => {});
+        }
+        await syncOutboxRecipientPhone(pool, contactId, body.alert_enabled !== false ? phone : '', body.name.trim());
       } else {
         // Insert new contact
         const inserted = await pool.query(
@@ -704,7 +731,6 @@ return async function handleNeonApi(request, response, url) {
       const testResult = await sendAlert(contact, {
         severity: targetChannel === 'sms' ? 'high' : 'normal',
         channel: targetChannel,
-        targetCategory: contact.target_category || 'clinical',
         departmentName: contact.department_name || 'DMCH Testing',
         reason: 'Test verification alert dispatched from DMCH Admin Dashboard',
         language: 'en'

@@ -3,7 +3,12 @@ import { betterAuth } from 'better-auth';
 import { username } from 'better-auth/plugins';
 import { createPendingApproval } from './approval-api.mjs';
 import { recordAuditEvent } from './audit-log.mjs';
-import { syncUserAlertContact, normalizePhoneE164 } from './services/contact-sync.mjs';
+import {
+  syncUserAlertContact,
+  disableUserAlertContact,
+  removeUserAlertContact,
+  normalizePhoneE164
+} from './services/contact-sync.mjs';
 
 const isWorkersRuntime = typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 
@@ -86,8 +91,7 @@ export function createAuthRuntime(env = process.env) {
     },
     user: {
       additionalFields: {
-        phone: { type: 'string', required: false },
-        category: { type: 'string', required: false, defaultValue: 'clinical' }
+        phone: { type: 'string', required: false }
       }
     },
     databaseHooks: {
@@ -98,15 +102,11 @@ export function createAuthRuntime(env = process.env) {
               throw new Error('A username is required to create an account.');
             }
             const cleanPhone = user.phone ? normalizePhoneE164(user.phone) : null;
-            const validCat = ['clinical', 'public_relations', 'managing_director'].includes(user.category)
-              ? user.category
-              : 'clinical';
 
             return {
               data: {
                 ...user,
                 phone: cleanPhone,
-                category: validCat,
                 email: `${user.username.toLowerCase()}@accounts.dmc.invalid`
               }
             };
@@ -118,10 +118,46 @@ export function createAuthRuntime(env = process.env) {
                 userId: user.id,
                 name: user.name,
                 username: user.username,
-                phone: user.phone,
-                category: user.category || 'clinical'
+                phone: user.phone
               }).catch((err) => console.warn('[CONTACT SYNC WARN]', err.message));
             }
+          }
+        },
+        update: {
+          before: async (user) => {
+            if (user && Object.prototype.hasOwnProperty.call(user, 'phone')) {
+              const cleanPhone = user.phone ? normalizePhoneE164(String(user.phone)) : null;
+              return { data: { ...user, phone: cleanPhone } };
+            }
+            return { data: user };
+          },
+          after: async (user) => {
+            if (!user?.id) return;
+            const approvalRes = await pool.query(
+              'select status from public.feedback_account_approvals where user_id = $1',
+              [user.id]
+            ).catch(() => ({ rows: [] }));
+            const status = approvalRes.rows?.[0]?.status;
+            const isBlocked = status === 'deactivated' || status === 'rejected';
+            if (user.phone) {
+              await syncUserAlertContact(pool, {
+                userId: user.id,
+                name: user.name,
+                username: user.username,
+                phone: user.phone,
+                alertEnabled: !isBlocked
+              }).catch((err) => console.warn('[CONTACT SYNC WARN]', err.message));
+            } else {
+              await disableUserAlertContact(pool, user.id, { clearPhone: true })
+                .catch((err) => console.warn('[CONTACT SYNC WARN]', err.message));
+            }
+          }
+        },
+        delete: {
+          after: async (user) => {
+            if (!user?.id) return;
+            await removeUserAlertContact(pool, user.id)
+              .catch((err) => console.warn('[CONTACT SYNC WARN]', err.message));
           }
         }
       },

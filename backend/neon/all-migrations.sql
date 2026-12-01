@@ -208,3 +208,51 @@ alter table public.staff_alert_contacts
 alter table public.staff_alert_contacts
   add constraint uq_staff_contacts_user_id unique (user_id);
 
+-- 10. Remove Staff Category Routing — route all alerts to every active registered account
+alter table public.staff_alert_contacts
+  alter column target_category set default 'all';
+
+update public.staff_alert_contacts
+set target_category = 'all',
+    updated_at = now()
+where target_category is distinct from 'all';
+
+-- Sync all existing active accounts with phone numbers into staff_alert_contacts
+insert into public.staff_alert_contacts
+  (user_id, name, phone_e164, department_id, role, is_duty_manager, alert_enabled, min_severity, target_category, sms_enabled, email_enabled)
+select u.id,
+       coalesce(nullif(trim(u.name), ''), '@' || u.username, 'Hospital Staff'),
+       trim(u.phone),
+       null,
+       'Staff',
+       false,
+       true,
+       'normal',
+       'all',
+       true,
+       true
+from public."user" as u
+left join public.feedback_account_approvals as approval on approval.user_id = u.id
+where coalesce(trim(u.phone), '') <> ''
+  and coalesce(approval.status, 'pending') not in ('deactivated', 'rejected')
+on conflict (user_id) do update
+  set name = excluded.name,
+      phone_e164 = excluded.phone_e164,
+      target_category = 'all',
+      updated_at = now();
+
+-- Disable contacts linked to deactivated or rejected accounts
+update public.staff_alert_contacts as c
+set alert_enabled = false,
+    sms_enabled = false,
+    updated_at = now()
+from public.feedback_account_approvals as approval
+where c.user_id = approval.user_id
+  and approval.status in ('deactivated', 'rejected');
+
+-- Remove orphaned contacts linked to deleted user accounts
+delete from public.staff_alert_contacts as c
+where c.user_id is not null
+  and not exists (select 1 from public."user" as u where u.id = c.user_id);
+
+

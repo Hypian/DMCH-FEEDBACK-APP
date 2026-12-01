@@ -274,6 +274,9 @@ function makeContext(fetchImplementation, storage = new Map(), backendState = {}
       if (feedbackDeleteDialogElements.has(id)) return feedbackDeleteDialogElements.get(id);
       return app.elements.get(id) || null;
     },
+    querySelector(selector) {
+      return app.querySelector(selector);
+    },
     querySelectorAll(selector) {
       if (selector === '.intro-language') {
         return [...app.elements.values()].filter((element) => element.dataset.language);
@@ -428,7 +431,7 @@ test('signup page collects full name, username, phone, category, and passwords w
   assert.match(signup, /name="full_name"/);
   assert.match(signup, /name="username"/);
   assert.match(signup, /name="phone"/);
-  assert.match(signup, /name="category"/);
+  assert.doesNotMatch(signup, /name="category"/);
   assert.match(signup, /name="password"/);
   assert.match(signup, /name="confirm_password"/);
   assert.match(signup, /<form data-auth-form method="post" novalidate>/);
@@ -1117,10 +1120,9 @@ test('admin lands on Analytics & Cohorts by default on login and contacts tab is
   assert.doesNotMatch(app.innerHTML, /WhatsApp Contacts/);
 });
 
-test('tabs wrap cleanly and Update Phone & Category modal uses themed custom dropdown, tag cards, and custom dialogs without native alert()', async () => {
+test('tabs wrap cleanly and Update Phone modal uses themed dialogs without staff categories or native alert()', async () => {
   assert.match(styles, /\.tabs\s*\{[\s\S]*?flex-wrap:\s*wrap;/);
   assert.match(styles, /\.dmc-select\s*\{/);
-  assert.match(styles, /\.pm-cat-card\.active\[data-cat="clinical"\]/);
   assert.doesNotMatch(script, /\balert\s*\(/);
 
   const indexHtml = fs.readFileSync(frontendPath('index.html'), 'utf8');
@@ -1129,8 +1131,7 @@ test('tabs wrap cleanly and Update Phone & Category modal uses themed custom dro
   assert.match(indexHtml, /id="action-dialog-details"/);
 
   const signupHtml = fs.readFileSync(frontendPath('signup.html'), 'utf8');
-  assert.match(signupHtml, /class="dmc-select-wrap"/);
-  assert.match(signupHtml, /class="dmc-select"/);
+  assert.doesNotMatch(signupHtml, /name="category"/);
 
   const backendState = {
     session: { user: { id: 'supreme-admin', name: 'Supreme Admin', username: 'supreme_admin' } },
@@ -1141,7 +1142,6 @@ test('tabs wrap cleanly and Update Phone & Category modal uses themed custom dro
       name: 'Dr. Alice Keza',
       username: 'alice_keza',
       phone: '',
-      category: 'clinical',
       status: 'approved',
       is_admin: false,
       is_supreme_admin: false
@@ -1149,17 +1149,17 @@ test('tabs wrap cleanly and Update Phone & Category modal uses themed custom dro
   };
   const { app, context } = makeContext(undefined, new Map(), backendState);
   vm.runInContext(
-    "adminSession={user:{id:'supreme-admin',name:'Supreme Admin',username:'supreme_admin'},isAdmin:true,isSupremeAdmin:true};adminDataLoaded=true;userManagementLoaded=true;managedUsers=[{user_id:'staff-1',name:'Dr. Alice Keza',username:'alice_keza',phone:'',category:'clinical',status:'approved',is_admin:false,is_supreme_admin:false}];tab='users';admin()",
+    "adminSession={user:{id:'supreme-admin',name:'Supreme Admin',username:'supreme_admin'},isAdmin:true,isSupremeAdmin:true};adminDataLoaded=true;userManagementLoaded=true;managedUsers=[{user_id:'staff-1',name:'Dr. Alice Keza',username:'alice_keza',phone:'',status:'approved',is_admin:false,is_supreme_admin:false}];tab='users';admin()",
     context
   );
 
   assert.match(app.innerHTML, /<button class="tab on" onclick="tab='users';admin\(\)"><i class='bx bx-user-check'><\/i> User Management<\/button>/);
 
-  vm.runInContext("openUpdatePhoneModal('staff-1', 'Dr. Alice Keza', '0788123456', 'public_relations')", context);
-  assert.match(app.innerHTML, /Update Phone & Category Tag/);
-  assert.match(app.innerHTML, /class="dmc-select-wrap"/);
-  assert.match(app.innerHTML, /class="pm-category-cards"/);
-  assert.match(app.innerHTML, /Save Phone & Tag/);
+  vm.runInContext("openUpdatePhoneModal('staff-1', 'Dr. Alice Keza', '0788123456')", context);
+  assert.match(app.innerHTML, /Update Phone Number/);
+  assert.doesNotMatch(app.innerHTML, /class="pm-category-cards"/);
+  assert.doesNotMatch(app.innerHTML, /user-phone-category-select/);
+  assert.match(app.innerHTML, /Save Phone Number/);
 });
 
 test('survey progress persists in localStorage and resumes at the exact step after refresh', async () => {
@@ -1188,7 +1188,7 @@ test('survey progress persists in localStorage and resumes at the exact step aft
   assert.equal(vm.runInContext('i', refreshed.context), 3);
   assert.equal(vm.runInContext('S.a.time', refreshed.context), 1);
   assert.equal(vm.runInContext('S.a.cat', refreshed.context), 0);
-  assert.deepEqual(vm.runInContext('S.a.q4', refreshed.context), [0, 2]);
+  assert.deepEqual(Array.from(vm.runInContext('S.a.q4', refreshed.context)), [0, 2]);
   assert.equal(vm.runInContext('S.a.q9', refreshed.context), 'Pharmacie 24h');
   assert.match(refreshed.app.innerHTML, /Comment évaluez-vous votre expérience à l’accueil/);
 
@@ -1262,7 +1262,7 @@ test('patients can re-pick language on the intro screen and mid-survey without l
   vm.runInContext("changeLanguage('fr')", context);
   assert.equal(vm.runInContext('S.lang', context), 'fr');
   assert.equal(vm.runInContext('i', context), 6);
-  assert.deepEqual(vm.runInContext('S.a.q4', context), [0, 2]);
+  assert.deepEqual(Array.from(vm.runInContext('S.a.q4', context)), [0, 2]);
   assert.match(app.innerHTML, /À quel endroit avez-vous rencontré un retard/);
   assert.equal(JSON.parse(storage.get('dmc_survey_progress')).lang, 'fr');
 });

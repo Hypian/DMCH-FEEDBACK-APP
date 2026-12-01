@@ -163,16 +163,13 @@ export function sanitizeGsmText(text) {
 export function buildIntouchSmsText(payload = {}) {
   const severityLabel = (payload.severity || 'HIGH').toUpperCase();
   const departmentLabel = payload.departmentName || 'General';
-  const categorySuffix = payload.targetCategory
-    ? ` - ${payload.targetCategory === 'managing_director' ? 'MD' : payload.targetCategory === 'public_relations' ? 'PR' : 'CLINICAL'}`
-    : '';
   const languageLabel = (payload.language || 'en').toUpperCase();
   const genericComplaint = payload.complaint || payload.reason || 'Immediate attention requested';
   const dashboardLink = payload.dashboardUrl || `${process.env.BETTER_AUTH_URL || 'https://dmc.rw'}#admin`;
 
   const header = payload.isEscalation
-    ? `DMCH ESCALATION (${severityLabel}${categorySuffix})`
-    : `DMCH ALERT (${severityLabel}${categorySuffix})`;
+    ? `DMCH ESCALATION (${severityLabel})`
+    : `DMCH ALERT (${severityLabel})`;
 
   const extracted = extractFeedbackSummary(payload.answers || payload.metadata || {});
   const waitTime = payload.waitTime || extracted.waitTime;

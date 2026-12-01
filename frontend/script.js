@@ -2138,71 +2138,17 @@ function admin() {
     }</div>`;
 }
 
-function getCategoryMeta(cat) {
-  if (cat === 'managing_director') {
-    return {
-      key: 'managing_director',
-      label: 'Managing Director (Executive Leadership & Escalations)',
-      shortLabel: 'Managing Director',
-      desc: 'Executive Leadership, Critical Escalations & Governance',
-      icon: 'bx-crown',
-      color: '#7c3aed'
-    };
-  }
-  if (cat === 'public_relations') {
-    return {
-      key: 'public_relations',
-      label: 'Public Relations (Customer Care, Reception, Billing)',
-      shortLabel: 'Public Relations',
-      desc: 'Reception, Billing, Wait Times, Cashier & Customer Care',
-      icon: 'bx-user-voice',
-      color: '#0284c7'
-    };
-  }
-  if (cat === 'all') {
-    return {
-      key: 'all',
-      label: 'All Categories (General Operations Lead)',
-      shortLabel: 'All Categories',
-      desc: 'Receives alerts across Clinical, PR, and Executive tracks',
-      icon: 'bx-buildings',
-      color: '#475569'
-    };
-  }
-  return {
-    key: 'clinical',
-    label: 'Clinical (Doctor, Nurse, Inpatient Care)',
-    shortLabel: 'Clinical',
-    desc: 'Doctors, Nursing Care, Diagnostics & Inpatient Medical Staff',
-    icon: 'bx-plus-medical',
-    color: '#059669'
-  };
-}
-
 function buildUpdatePhoneModalInnerHtml() {
   if (!editingUserPhone) return '';
-  const curCat = editingUserPhone.category || 'clinical';
-  const catOptions = ['clinical', 'public_relations', 'managing_director'].map((key) => {
-    const m = getCategoryMeta(key);
-    const active = curCat === key ? 'active' : '';
-    return `<button type="button" class="pm-cat-card ${active}" data-cat="${key}" onclick="selectPhoneModalCategory('${key}')">
-      <span class="pm-cat-icon"><i class='bx ${m.icon}'></i></span>
-      <span class="pm-cat-info">
-        <span class="pm-cat-title">${esc(m.shortLabel)}</span>
-        <span class="pm-cat-desc">${esc(m.desc)}</span>
-      </span>
-      <span class="pm-cat-check"><i class='bx bx-check'></i></span>
-    </button>`;
-  }).join('');
 
   return `
     <div class="pm-modal-header">
       <div class="pm-modal-header-main">
         <div class="pm-modal-badge-icon" aria-hidden="true"><i class='bx bx-phone-call'></i></div>
         <div>
-          <span class="pm-modal-eyebrow">SMS & AI Routing Profile</span>
-          <h3 class="pm-modal-title" id="user-phone-dialog-title">Update Phone & Category Tag</h3>
-          <p class="pm-modal-subtitle">Set the InTouch SMS destination and Gemini AI feedback routing category for <b>${esc(editingUserPhone.name)}</b>.</p>
+          <span class="pm-modal-eyebrow">InTouch SMS Routing</span>
+          <h3 class="pm-modal-title" id="user-phone-dialog-title">Update Phone Number</h3>
+          <p class="pm-modal-subtitle">Set the InTouch SMS phone number for <b>${esc(editingUserPhone.name)}</b>. All alert texts will be routed to this number.</p>
         </div>
       </div>
       <button class="dialog-close-btn" type="button" onclick="closeUpdatePhoneModal()" aria-label="Close dialog">&times;</button>
@@ -2216,7 +2162,7 @@ function buildUpdatePhoneModalInnerHtml() {
         <div class="pm-field">
           <label class="pm-label" for="user-phone-input">
             <span>Phone Number (InTouch SMS)</span>
-            <span class="pm-label-tag"><i class='bx bx-broadcast'></i> Sender: 0788766853</span>
+            <span class="pm-label-tag"><i class='bx bx-broadcast'></i> All Alert Texts</span>
           </label>
           <div class="pm-input-wrap">
             <i class='bx bx-phone pm-input-icon' aria-hidden="true"></i>
@@ -2224,29 +2170,10 @@ function buildUpdatePhoneModalInnerHtml() {
           </div>
           <p class="pm-hint">Rwanda mobile format (078 / 079 / 072 / 073) or international (+250...). Leave blank to disable SMS alerts for this account.</p>
         </div>
-        <div class="pm-field">
-          <label class="pm-label" for="user-phone-category-select">
-            <span>Hospital Routing Category</span>
-            <span class="pm-label-tag"><i class='bx bx-bot'></i> Gemini AI Tag</span>
-          </label>
-          <div class="dmc-select-wrap">
-            <i class='bx bx-category-alt dmc-select-icon' aria-hidden="true"></i>
-            <select name="category" id="user-phone-category-select" class="dmc-select" onchange="selectPhoneModalCategory(this.value)">
-              <option value="clinical" ${curCat === 'clinical' ? 'selected' : ''}>Clinical (Doctor, Nurse, Inpatient Care)</option>
-              <option value="public_relations" ${curCat === 'public_relations' ? 'selected' : ''}>Public Relations (Customer Care, Reception, Billing)</option>
-              <option value="managing_director" ${curCat === 'managing_director' ? 'selected' : ''}>Managing Director (Executive Leadership & Escalations)</option>
-            </select>
-            <i class='bx bx-chevron-down dmc-select-arrow' aria-hidden="true"></i>
-          </div>
-          <div class="pm-category-cards" role="radiogroup" aria-label="Select routing category tag">
-            ${catOptions}
-          </div>
-          <p class="pm-hint">Gemini AI classifies urgent patient complaints and dispatches real-time SMS summaries to staff tagged with the matching category.</p>
-        </div>
       </div>
       <div class="pm-modal-footer">
         <button type="button" class="adm-btn" onclick="closeUpdatePhoneModal()">Cancel</button>
-        <button type="submit" class="adm-btn primary"><i class='bx bx-check-shield'></i> Save Phone & Tag</button>
+        <button type="submit" class="adm-btn primary"><i class='bx bx-check-shield'></i> Save Phone Number</button>
       </div>
     </form>`;
 }
@@ -2275,24 +2202,20 @@ function renderUserManagementContent() {
   if (!adminSession.isSupremeAdmin) {
     const accounts = managedUsers.map((user) => {
       const safeId = /^[A-Za-z0-9_-]+$/.test(user.user_id) ? user.user_id : '';
-      const cat = user.category || 'clinical';
-      const catLabel = cat === 'managing_director' ? 'Managing Director' : cat === 'public_relations' ? 'Public Relations' : 'Clinical';
-      const catColor = cat === 'managing_director' ? '#8b5cf6' : cat === 'public_relations' ? '#0284c7' : '#059669';
-      const catBadge = `<span class="user-role" style="background:${catColor}15;color:${catColor};border:1px solid ${catColor}40;font-size:11px"><i class='bx ${cat === 'managing_director' ? 'bx-crown' : cat === 'public_relations' ? 'bx-user-voice' : 'bx-plus-medical'}'></i> ${catLabel}</span>`;
       const phoneDisplay = user.phone
         ? `<span style="font-size:12px;display:inline-flex;align-items:center;gap:4px"><i class='bx bx-phone' style="color:#2563eb"></i> <b>${esc(user.phone)}</b></span>`
         : `<span class="hint" style="font-size:12px;font-style:italic"><i class='bx bx-phone'></i> No phone</span>`;
-      const phoneAction = `<button class="adm-btn" id="user-phone-btn-${safeId}" onclick="openUpdatePhoneModal('${safeId}','${esc(user.name || user.username || '')}','${esc(user.phone || '')}','${esc(user.category || 'clinical')}')"><i class='bx bx-phone'></i> Update Phone</button>`;
+      const phoneAction = `<button class="adm-btn" id="user-phone-btn-${safeId}" onclick="openUpdatePhoneModal('${safeId}','${esc(user.name || user.username || '')}','${esc(user.phone || '')}')"><i class='bx bx-phone'></i> Update Phone</button>`;
       return `<tr id="user-row-${safeId}">
         <td><b>${esc(user.name || 'Unnamed user')}</b><br><span class="hint">@${esc(user.username || '')}</span></td>
-        <td><div>${phoneDisplay}</div><div style="margin-top:3px">${catBadge}</div></td>
+        <td><div>${phoneDisplay}</div></td>
         <td><span class="user-role status-${esc(user.status)} ${esc(user.status)}">${user.status === 'approved' ? `<i class='bx bx-check-circle'></i> ` : user.status === 'pending' ? `<i class='bx bx-time'></i> ` : user.status === 'deactivated' ? `<i class='bx bx-block'></i> ` : ''}${esc(user.status)}</span></td>
         <td>${user.is_supreme_admin ? 'Supreme admin' : user.is_admin ? 'Admin' : 'User'}</td>
         <td>${phoneAction}</td>
       </tr>`;
     }).join('');
     const accountList = `<section class="card user-management"><div class="user-management-heading"><div><p class="eyebrow">Registered accounts</p><h3>All accounts (${managedUsers.length})</h3></div>${refresh}</div>${managedUsers.length
-      ? `<div class="admin-user-table-wrap"><table class="admin-user-table"><thead><tr><th>Account</th><th>Phone & Category</th><th>Approval</th><th>Access</th><th>Action</th></tr></thead><tbody>${accounts}</tbody></table></div>`
+      ? `<div class="admin-user-table-wrap"><table class="admin-user-table"><thead><tr><th>Account</th><th>Phone</th><th>Approval</th><th>Access</th><th>Action</th></tr></thead><tbody>${accounts}</tbody></table></div>`
       : '<p class="hint">There are no accounts to display.</p>'
       }</section>`;
     return phoneModalHtml + approvedUsers + directory + accountList;
@@ -2307,14 +2230,10 @@ function renderUserManagementContent() {
     }</section>`;
   const rows = managedUsers.map((user) => {
     const safeId = /^[A-Za-z0-9_-]+$/.test(user.user_id) ? user.user_id : '';
-    const cat = user.category || 'clinical';
-    const catLabel = cat === 'managing_director' ? 'Managing Director' : cat === 'public_relations' ? 'Public Relations' : 'Clinical';
-    const catColor = cat === 'managing_director' ? '#8b5cf6' : cat === 'public_relations' ? '#0284c7' : '#059669';
-    const catBadge = `<span class="user-role" style="background:${catColor}15;color:${catColor};border:1px solid ${catColor}40;font-size:11px"><i class='bx ${cat === 'managing_director' ? 'bx-crown' : cat === 'public_relations' ? 'bx-user-voice' : 'bx-plus-medical'}'></i> ${catLabel}</span>`;
     const phoneDisplay = user.phone
       ? `<span style="font-size:12px;display:inline-flex;align-items:center;gap:4px"><i class='bx bx-phone' style="color:#2563eb"></i> <b>${esc(user.phone)}</b></span>`
       : `<span class="hint" style="font-size:12px;font-style:italic"><i class='bx bx-phone'></i> No phone</span>`;
-    const phoneAction = `<button class="adm-btn" id="user-phone-btn-${safeId}" onclick="openUpdatePhoneModal('${safeId}','${esc(user.name || user.username || '')}','${esc(user.phone || '')}','${esc(user.category || 'clinical')}')"><i class='bx bx-phone'></i> Phone</button>`;
+    const phoneAction = `<button class="adm-btn" id="user-phone-btn-${safeId}" onclick="openUpdatePhoneModal('${safeId}','${esc(user.name || user.username || '')}','${esc(user.phone || '')}')"><i class='bx bx-phone'></i> Phone</button>`;
     const adminAction = `<button class="adm-btn" id="user-admin-btn-${safeId}" onclick="setUserRole('${safeId}','admin',${!user.is_admin})">${user.is_admin ? 'Remove admin' : 'Make admin'}</button>`;
     const supremeAction = `<button class="adm-btn" id="user-supreme-btn-${safeId}" onclick="setUserRole('${safeId}','supreme',${!user.is_supreme_admin})">${user.is_supreme_admin ? 'Remove supreme' : 'Make supreme'}</button>`;
     const statusAction = user.status === 'deactivated'
@@ -2334,14 +2253,14 @@ function renderUserManagementContent() {
       : '';
     return `<tr id="user-row-${safeId}">
       <td><b>${esc(user.name || 'Unnamed user')}</b><br><span class="hint">@${esc(user.username || '')}</span></td>
-      <td><div>${phoneDisplay}</div><div style="margin-top:3px">${catBadge}</div></td>
+      <td><div>${phoneDisplay}</div></td>
       <td><span class="user-role status-${esc(user.status)} ${esc(user.status)} ${user.status === 'deactivated' ? 'danger' : ''}">${user.status === 'approved' ? `<i class='bx bx-check-circle'></i> ` : user.status === 'pending' ? `<i class='bx bx-time'></i> ` : user.status === 'deactivated' ? `<i class='bx bx-block'></i> ` : ''}${esc(user.status)}</span></td>
       <td>${user.is_supreme_admin ? 'Supreme admin' : user.is_admin ? 'Admin' : 'User'}</td>
       <td>${actions}</td>
     </tr>`;
   }).join('');
   const accounts = `<section class="card user-management"><div class="user-management-heading"><div><p class="eyebrow">Supreme admin controls</p><h3>Accounts & permissions</h3></div>${refresh}</div><p class="hint">Grant dashboard access and manage the supreme-admin role. At least one supreme admin must remain.</p>${managedUsers.length
-    ? `<div class="admin-user-table-wrap"><table class="admin-user-table"><thead><tr><th>Account</th><th>Phone & Category</th><th>Approval</th><th>Access</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    ? `<div class="admin-user-table-wrap"><table class="admin-user-table"><thead><tr><th>Account</th><th>Phone</th><th>Approval</th><th>Access</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="hint">There are no accounts to display.</p>'
     }</section>`;
   return phoneModalHtml + pendingSection + approvedUsers + directory + accounts;
@@ -2612,6 +2531,7 @@ async function reviewUser(userId, status) {
       }
     }
     updateUserManagementUI();
+    alertContactsLoaded = false;
     loadUserManagement(true).then(() => {
       updateUserManagementUI();
     }).catch(() => { });
@@ -2687,6 +2607,7 @@ async function setUserStatus(userId, status) {
       }
     }
     updateUserManagementUI();
+    alertContactsLoaded = false;
     loadUserManagement(true).then(() => {
       updateUserManagementUI();
     }).catch(() => { });
@@ -2737,6 +2658,7 @@ async function setUserRole(userId, role, enabled) {
       if (role === 'supreme') targetUser.is_supreme_admin = enabled;
     }
     updateUserManagementUI();
+    alertContactsLoaded = false;
     loadUserManagement(true).then(() => {
       updateUserManagementUI();
     }).catch(() => { });
@@ -2836,6 +2758,7 @@ async function executeDeleteUser(userId) {
     activeUsers = activeUsers.filter((u) => u.user_id !== userId);
     adminDirectory = adminDirectory.filter((u) => u.user_id !== userId);
 
+    alertContactsLoaded = false;
     if (userRow && typeof userRow.classList?.add === 'function') {
       userRow.classList.remove('is-deleting');
       userRow.classList.add('is-deleted');
@@ -2877,31 +2800,11 @@ async function executeDeleteUser(userId) {
   }
 }
 
-function selectPhoneModalCategory(category) {
-  if (editingUserPhone) {
-    editingUserPhone.category = category;
-  }
-  const selectEl = $('user-phone-category-select');
-  if (selectEl && selectEl.value !== category) {
-    selectEl.value = category;
-  }
-  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
-    document.querySelectorAll('.pm-cat-card').forEach((card) => {
-      if (card.getAttribute('data-cat') === category) {
-        card.classList.add('active');
-      } else {
-        card.classList.remove('active');
-      }
-    });
-  }
-}
-
-function openUpdatePhoneModal(userId, name, currentPhone, currentCategory) {
+function openUpdatePhoneModal(userId, name, currentPhone) {
   editingUserPhone = {
     userId,
     name: name || 'User',
-    phone: currentPhone || '',
-    category: currentCategory || 'clinical'
+    phone: currentPhone || ''
   };
   const dialog = $('user-phone-dialog');
   if (dialog && typeof dialog.showModal === 'function') {
@@ -2932,7 +2835,6 @@ async function handleSaveUserPhone(event) {
   if (!editingUserPhone) return;
   const form = event.target;
   const rawPhone = (form.phone?.value || '').trim();
-  const category = form.category?.value || editingUserPhone.category || 'clinical';
 
   const showInlinePhoneError = (msg) => {
     const errBanner = $('user-phone-modal-error');
@@ -2974,14 +2876,12 @@ async function handleSaveUserPhone(event) {
 
   try {
     await apiRequest(`/api/admin/users/${encodeURIComponent(userId)}/phone`, 'PATCH', {
-      phone: cleanPhone || '',
-      category
+      phone: cleanPhone || ''
     });
 
     const updateTarget = (u) => {
       if (u.user_id === userId) {
         u.phone = cleanPhone || '';
-        u.category = category;
       }
     };
     managedUsers.forEach(updateTarget);
@@ -2991,11 +2891,11 @@ async function handleSaveUserPhone(event) {
     const userName = editingUserPhone?.name || 'user';
     closeUpdatePhoneModal();
     updateUserManagementUI();
+    alertContactsLoaded = false;
     if (typeof loadAlertContacts === 'function') {
       loadAlertContacts();
     }
 
-    const meta = getCategoryMeta(category);
     const detailsHtml = `<div class="action-summary-card">
       <div class="action-summary-row">
         <span class="action-summary-label"><i class='bx bx-user'></i> Staff Member</span>
@@ -3005,20 +2905,16 @@ async function handleSaveUserPhone(event) {
         <span class="action-summary-label"><i class='bx bx-phone'></i> InTouch SMS Number</span>
         <span class="action-summary-val">${cleanPhone ? `<span style="color:#2563eb">${esc(cleanPhone)}</span>` : '<span class="hint">Disabled (No phone)</span>'}</span>
       </div>
-      <div class="action-summary-row">
-        <span class="action-summary-label"><i class='bx bx-purchase-tag-alt'></i> Issued Routing Tag</span>
-        <span class="action-summary-val"><span class="user-role" style="background:${meta.color}15;color:${meta.color};border:1px solid ${meta.color}40;font-size:11.5px"><i class='bx ${meta.icon}'></i> ${esc(meta.shortLabel)}</span></span>
-      </div>
     </div>`;
 
     await showNoticeDialog({
       icon: 'bx-check-shield',
       tone: 'success',
-      badge: 'Profile & Tag Issued',
-      title: cleanPhone ? 'Phone & Category Tag Saved' : 'Category Tag Updated',
+      badge: 'Phone Updated',
+      title: cleanPhone ? 'Phone Number Saved' : 'Phone Number Removed',
       description: cleanPhone
-        ? `Urgent patient feedback classified under ${meta.shortLabel} will now be dispatched to ${userName} via InTouch SMS.`
-        : `Routing category tag updated to ${meta.shortLabel} for ${userName}.`,
+        ? `All urgent patient feedback alerts will now be sent to ${userName} at ${cleanPhone} via InTouch SMS.`
+        : `SMS alerts have been disabled for ${userName}.`,
       detailsHtml,
       buttonLabel: 'Done',
       buttonIcon: 'bx-check'
@@ -3028,7 +2924,7 @@ async function handleSaveUserPhone(event) {
     showInlinePhoneError('Failed to update phone number: ' + (err.message || 'Error occurred'));
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.innerHTML = "<i class='bx bx-check-shield'></i> Save Phone & Tag";
+      submitBtn.innerHTML = "<i class='bx bx-check-shield'></i> Save Phone Number";
     }
   }
 }
@@ -5669,7 +5565,7 @@ function buildAddContactModalInnerHtml() {
         <div>
           <span class="pm-modal-eyebrow">InTouch SMS & Nodemailer Dispatch</span>
           <h3 class="pm-modal-title" id="alert-contact-dialog-title">Add Staff Alert Contact</h3>
-          <p class="pm-modal-subtitle">Configure real-time SMS and Email routing for hospital staff by department, severity threshold, and Gemini AI category tag.</p>
+          <p class="pm-modal-subtitle">Configure real-time SMS and Email alerts for hospital staff by department scope and minimum severity threshold.</p>
         </div>
       </div>
       <button class="dialog-close-btn" type="button" onclick="closeAddContactModal()" aria-label="Close dialog">&times;</button>
@@ -5718,33 +5614,17 @@ function buildAddContactModalInnerHtml() {
             </div>
           </div>
         </div>
-        <div class="pm-field">
-          <label class="pm-label" for="ac-dept-select">
-            <span>Assigned Department</span>
-            <span class="pm-label-tag">Scope</span>
-          </label>
-          <div class="dmc-select-wrap">
-            <i class='bx bx-buildings dmc-select-icon' aria-hidden="true"></i>
-            <select name="department_id" id="ac-dept-select" class="dmc-select">
-              <option value="">All Departments (Hospital-Wide / Duty Pool)</option>
-              ${deptList.map((d) => `<option value="${esc(d.id)}">${esc(d.n[0])}</option>`).join('')}
-            </select>
-            <i class='bx bx-chevron-down dmc-select-arrow' aria-hidden="true"></i>
-          </div>
-        </div>
         <div class="pm-form-grid-2">
           <div class="pm-field">
-            <label class="pm-label" for="ac-category-select">
-              <span>Routing Category Tag</span>
-              <span class="pm-label-tag"><i class='bx bx-bot'></i> AI</span>
+            <label class="pm-label" for="ac-dept-select">
+              <span>Assigned Department</span>
+              <span class="pm-label-tag">Scope</span>
             </label>
             <div class="dmc-select-wrap">
-              <i class='bx bx-category-alt dmc-select-icon' aria-hidden="true"></i>
-              <select name="target_category" id="ac-category-select" class="dmc-select">
-                <option value="clinical">Clinical (Medical & Nursing)</option>
-                <option value="public_relations">Public Relations (Reception & Billing)</option>
-                <option value="managing_director">Managing Director (Executive)</option>
-                <option value="all">All Categories (Operations Lead)</option>
+              <i class='bx bx-buildings dmc-select-icon' aria-hidden="true"></i>
+              <select name="department_id" id="ac-dept-select" class="dmc-select">
+                <option value="">All Departments (Hospital-Wide / Duty Pool)</option>
+                ${deptList.map((d) => `<option value="${esc(d.id)}">${esc(d.n[0])}</option>`).join('')}
               </select>
               <i class='bx bx-chevron-down dmc-select-arrow' aria-hidden="true"></i>
             </div>
@@ -5782,7 +5662,7 @@ function buildAddContactModalInnerHtml() {
       </div>
       <div class="pm-modal-footer">
         <button type="button" class="adm-btn" onclick="closeAddContactModal()">Cancel</button>
-        <button type="submit" class="adm-btn primary"><i class='bx bx-check-shield'></i> Save Contact & Tag</button>
+        <button type="submit" class="adm-btn primary"><i class='bx bx-check-shield'></i> Save Contact</button>
       </div>
     </form>`;
 }
@@ -5874,8 +5754,6 @@ async function handleSaveAlertContact(event) {
     return;
   }
 
-  const targetCategory = form.target_category ? form.target_category.value : 'clinical';
-
   try {
     await apiRequest('/api/admin/alert-contacts', 'POST', {
       name,
@@ -5885,7 +5763,6 @@ async function handleSaveAlertContact(event) {
       role: role || 'Staff',
       is_duty_manager: isDutyMgr,
       min_severity: minSev,
-      target_category: targetCategory,
       alert_enabled: alertEnabled,
       sms_enabled: smsEnabled,
       email_enabled: emailEnabled,
@@ -5893,13 +5770,12 @@ async function handleSaveAlertContact(event) {
     });
     closeAddContactModal();
     await loadAlertContacts();
-    const meta = getCategoryMeta(targetCategory);
     await showNoticeDialog({
       icon: 'bx-check-shield',
       tone: 'success',
       badge: 'Alert Contact Added',
       title: 'Staff Alert Contact Saved',
-      description: `${name} has been registered for ${meta.shortLabel} alert routing.`,
+      description: `${name} has been registered to receive hospital feedback alerts.`,
       detailsHtml: `<div class="action-summary-card">
         <div class="action-summary-row">
           <span class="action-summary-label"><i class='bx bx-user'></i> Contact</span>
@@ -5907,10 +5783,6 @@ async function handleSaveAlertContact(event) {
         </div>
         ${cleanPhone ? `<div class="action-summary-row"><span class="action-summary-label"><i class='bx bx-phone'></i> InTouch SMS</span><span class="action-summary-val" style="color:#2563eb">${esc(cleanPhone)}</span></div>` : ''}
         ${email ? `<div class="action-summary-row"><span class="action-summary-label"><i class='bx bx-envelope'></i> Email</span><span class="action-summary-val">${esc(email)}</span></div>` : ''}
-        <div class="action-summary-row">
-          <span class="action-summary-label"><i class='bx bx-purchase-tag-alt'></i> Category Tag</span>
-          <span class="action-summary-val"><span class="user-role" style="background:${meta.color}15;color:${meta.color};border:1px solid ${meta.color}40;font-size:11.5px"><i class='bx ${meta.icon}'></i> ${esc(meta.shortLabel)}</span></span>
-        </div>
       </div>`
     });
   } catch (err) {
@@ -5954,11 +5826,11 @@ async function handleToggleAlertContact(id, currentEnabled) {
       id: contact.id,
       name: contact.name,
       phone_e164: contact.phone_e164,
+      email: contact.email || '',
       department_id: contact.department_id,
       role: contact.role,
       is_duty_manager: contact.is_duty_manager,
       min_severity: contact.min_severity,
-      target_category: contact.target_category || 'clinical',
       alert_enabled: !currentEnabled,
       opt_in: Boolean(contact.whatsapp_opt_in_at || contact.sms_opt_in_at)
     });
@@ -6031,11 +5903,7 @@ function alertContactsUI() {
   const contactsHtml = alertContacts.length ? `
     <div class="contacts-grid">
       ${alertContacts.map((c) => {
-        const cat = c.target_category || 'clinical';
-        const catLabel = cat === 'managing_director' ? 'Managing Director' : cat === 'public_relations' ? 'Public Relations' : cat === 'all' ? 'All Categories' : 'Clinical';
-        const catIcon = cat === 'managing_director' ? 'bx-crown' : cat === 'public_relations' ? 'bx-user-voice' : cat === 'all' ? 'bx-buildings' : 'bx-plus-medical';
-        const catColor = cat === 'managing_director' ? '#8b5cf6' : cat === 'public_relations' ? '#0284c7' : cat === 'all' ? '#475569' : '#059669';
-
+        const safeUserId = c.user_id && /^[A-Za-z0-9_-]+$/.test(c.user_id) ? c.user_id : '';
         return `
         <div class="contact-card ${c.alert_enabled ? '' : 'disabled'}">
           <div class="contact-card-top">
@@ -6050,13 +5918,14 @@ function alertContactsUI() {
             </div>
           </div>
           <div class="contact-card-badges">
-            <span class="user-role" style="background:${catColor}15;color:${catColor};border:1px solid ${catColor}40"><i class='bx ${catIcon}'></i> ${catLabel}</span>
+            <span class="user-role" style="background:#2563eb15;color:#2563eb;border:1px solid #2563eb40"><i class='bx bx-broadcast'></i> All Alerts</span>
             ${c.is_duty_manager ? '<span class="badge-duty-mgr"><i class=\'bx bx-shield-quarter\'></i> Duty Manager</span>' : ''}
             <span class="badge-severity badge-severity-${esc(c.min_severity || 'normal')}">Min: ${esc(c.min_severity || 'normal')}</span>
             <span class="user-role status-${c.alert_enabled ? 'approved' : 'deactivated'}" style="font-size:11px">${c.alert_enabled ? 'Alerts ON' : 'Paused'}</span>
           </div>
           <div class="contact-card-actions">
             <button class="adm-btn adm-btn-test-alert" onclick="handleTestAlertContact('${c.id}', '${esc(c.name)}')"><i class='bx bx-send'></i> Send Test Alert</button>
+            ${safeUserId ? `<button class="adm-btn" onclick="openUpdatePhoneModal('${safeUserId}', '${esc(c.name)}', '${esc(c.phone_e164 || '')}')"><i class='bx bx-phone'></i> Phone</button>` : ''}
             <button class="adm-btn" onclick="handleToggleAlertContact('${c.id}', ${c.alert_enabled})">${c.alert_enabled ? 'Pause' : 'Resume'}</button>
             <button class="adm-btn danger" onclick="handleDeleteAlertContact('${c.id}', '${esc(c.name)}')"><i class='bx bx-trash'></i></button>
           </div>
@@ -6066,7 +5935,7 @@ function alertContactsUI() {
     <div style="text-align:center;padding:48px 16px;background:var(--surface-2);border-radius:var(--radius-md);border:1px dashed var(--border)">
       <i class='bx bx-bell' style="font-size:48px;color:var(--red);margin-bottom:8px"></i>
       <h3 style="margin:4px 0">No Staff Alert Contacts Configured</h3>
-      <p class="hint" style="max-width:480px;margin:4px auto 16px">Add on-duty nurses, supervisors, and managing directors to receive instant InTouch SMS for immediate concerns and Nodemailer Email alerts for normal negative feedback.</p>
+      <p class="hint" style="max-width:480px;margin:4px auto 16px">Every account created with a phone number is automatically added here to receive all InTouch SMS alerts. You can also add additional contacts manually.</p>
       <button class="adm-btn primary" onclick="openAddContactModal()"><i class='bx bx-plus'></i> Add First Contact</button>
     </div>`;
 
@@ -6076,7 +5945,7 @@ function alertContactsUI() {
       <div class="contacts-header-bar">
         <div>
           <h3 style="margin:0"><i class='bx bx-bell' style="color:var(--red)"></i> Staff Alert Contacts (${alertContacts.length})</h3>
-          <p class="hint" style="margin:2px 0 0">Route patient feedback to authorized hospital staff via InTouch SMS and Nodemailer Email based on Gemini AI category classification (Clinical, Public Relations, Managing Director). Payloads contain NO patient names or text.</p>
+          <p class="hint" style="margin:2px 0 0">All flagged patient feedback texts are routed via InTouch SMS to every active account with a phone number (no category filtering). Payloads contain NO patient names or text.</p>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <button class="adm-btn" onclick="loadAlertContacts()"><i class='bx bx-refresh'></i> Refresh</button>

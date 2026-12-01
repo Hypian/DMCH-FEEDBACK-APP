@@ -23,6 +23,8 @@ class ApprovalPool {
     ];
     this.auditEvents = [];
     this.sessionActivity = new Map();
+    this.alertContacts = new Map();
+    this.outbox = [];
   }
 
   async query(sql, values = []) {
@@ -99,19 +101,72 @@ class ApprovalPool {
       const user = this.users.find((u) => u.user_id === values[0]);
       return {
         rowCount: user ? 1 : 0,
-        rows: user ? [{ id: user.user_id, name: user.name, username: user.username, phone: user.phone || '', category: user.category || 'clinical', '?column?': 1 }] : []
+        rows: user ? [{ id: user.user_id, name: user.name, username: user.username, phone: user.phone || '', '?column?': 1 }] : []
       };
     }
-    if (sql.includes('update public."user"') && (sql.includes('phone') || sql.includes('category'))) {
-      const target = this.users.find((u) => u.user_id === (values[2] || values[1]));
+    if (sql.includes('update public."user"') && sql.includes('phone')) {
+      const targetId = values.length === 3 ? values[2] : values[1];
+      const target = this.users.find((u) => u.user_id === targetId);
       if (target) {
         target.phone = values[0];
-        if (values[2]) target.category = values[1];
+        if (values.length === 3) target.name = values[1];
       }
       return { rowCount: target ? 1 : 0, rows: [] };
     }
+    if (sql.includes('insert into public.staff_alert_contacts')) {
+      const [userId, name, phone, alertEnabled, smsEnabled] = values;
+      const existing = this.alertContacts.get(userId);
+      const id = existing?.id || `contact-${userId}`;
+      const record = {
+        id,
+        user_id: userId,
+        name,
+        phone_e164: phone,
+        target_category: 'all',
+        alert_enabled: alertEnabled !== false,
+        sms_enabled: smsEnabled !== false
+      };
+      this.alertContacts.set(userId, record);
+      return { rowCount: 1, rows: [record] };
+    }
+    if (sql.includes('update public.staff_alert_contacts') && sql.includes('where user_id = $1')) {
+      const existing = this.alertContacts.get(values[0]);
+      if (!existing) return { rowCount: 0, rows: [] };
+      if (sql.includes("phone_e164 = ''")) {
+        existing.phone_e164 = '';
+      }
+      existing.alert_enabled = false;
+      existing.sms_enabled = false;
+      return { rowCount: 1, rows: [{ id: existing.id }] };
+    }
+    if (sql.includes('delete from public.staff_alert_contacts')) {
+      const existed = this.alertContacts.delete(values[0]);
+      return { rowCount: existed ? 1 : 0, rows: [] };
+    }
     if (sql.includes('staff_alert_contacts')) {
-      return { rowCount: 1, rows: [{ id: 'contact-sync-mock' }] };
+      return { rowCount: 0, rows: [] };
+    }
+    if (sql.includes('update public.alert_outbox')) {
+      const [phone, name, contactId] = values;
+      for (const row of this.outbox) {
+        if (row.recipient_id === contactId && (row.status === 'pending' || row.status === 'failed')) {
+          row.recipient_phone = phone;
+          if (name) row.recipient_name = name;
+        }
+      }
+      return { rowCount: 1, rows: [] };
+    }
+    if (sql.includes('delete from public.alert_outbox')) {
+      const before = this.outbox.length;
+      if (sql.includes('where recipient_id = $1')) {
+        this.outbox = this.outbox.filter((row) => !(row.recipient_id === values[0] && row.status === 'pending'));
+      } else {
+        const contact = this.alertContacts.get(values[0]);
+        if (contact) {
+          this.outbox = this.outbox.filter((row) => !(row.recipient_id === contact.id && row.status === 'pending'));
+        }
+      }
+      return { rowCount: before - this.outbox.length, rows: [] };
     }
     if (sql.includes('count(*)::int as total from public.feedback_admins')) {
       return { rowCount: 1, rows: [{ total: this.admins.size }] };
@@ -773,39 +828,80 @@ test('session expires after 1 hour of inactivity on the backend with audit loggi
   assert.equal(pool.auditEvents.some((e) => e.action === 'auth.session_timeout' && e.actorId === 'sandra-user'), true);
 });
 
-test('admin can update phone number and category for an existing user', async () => {
+test('phone number stays synced across account updates, status changes, and deletion without categories', async () => {
   const pool = new ApprovalPool();
 
-  // 1. Admin updates user's phone and category
+  // 1. Admin updates user's phone (no category needed)
   const res = await call(pool, 'PATCH', '/api/admin/users/pending-user/phone', 'sandra-user', {
-    phone: '0785971082',
-    category: 'public_relations'
+    phone: '0785971082'
   });
 
   assert.equal(res.response.status, 200);
   assert.equal(res.data.ok, true);
   assert.equal(res.data.user.phone, '+250785971082', 'Phone is normalized to +250...');
-  assert.equal(res.data.user.category, 'public_relations');
+  assert.equal('category' in res.data.user, false);
 
-  // Verify user updated in pool
+  // Verify user and synced alert contact updated in pool
   const user = pool.users.find((u) => u.user_id === 'pending-user');
   assert.equal(user.phone, '+250785971082');
-  assert.equal(user.category, 'public_relations');
+  assert.equal(pool.alertContacts.get('pending-user')?.phone_e164, '+250785971082');
+  assert.equal(pool.alertContacts.get('pending-user')?.target_category, 'all');
+  assert.equal(pool.alertContacts.get('pending-user')?.alert_enabled, true);
+
+  // 2. Updating phone also updates any pending outbox SMS rows
+  pool.outbox.push({
+    id: 'outbox-pending-1',
+    recipient_id: pool.alertContacts.get('pending-user').id,
+    recipient_phone: '+250785971082',
+    status: 'pending'
+  });
+  const res2 = await call(pool, 'PATCH', '/api/admin/users/pending-user/phone', 'sandra-user', {
+    phone: '0782300441'
+  });
+  assert.equal(res2.response.status, 200);
+  assert.equal(pool.alertContacts.get('pending-user')?.phone_e164, '+250782300441');
+  assert.equal(pool.outbox[0].recipient_phone, '+250782300441');
 
   // Verify audit event recorded
   const audit = pool.auditEvents.at(-1);
   assert.equal(audit.action, 'user.phone_updated');
   assert.equal(audit.targetId, 'pending-user');
 
-  // 2. Reject invalid phone number
-  const invalidRes = await call(pool, 'PATCH', '/api/admin/users/pending-user/phone', 'sandra-user', {
+  // 3. Approving, deactivating, reactivating, and deleting keep alert contact in sync
+  const approveRes = await call(pool, 'PATCH', '/api/admin/users/pending-user/approval', 'sandra-user', { status: 'approved' });
+  assert.equal(approveRes.response.status, 200);
+  assert.equal(pool.alertContacts.get('pending-user')?.alert_enabled, true);
+
+  const deactivateRes = await call(pool, 'PATCH', '/api/admin/users/pending-user/status', 'sandra-user', { status: 'deactivated' });
+  assert.equal(deactivateRes.response.status, 200);
+  assert.equal(pool.alertContacts.get('pending-user')?.alert_enabled, false);
+  assert.equal(pool.outbox.length, 0, 'Pending SMS cleared when account deactivated');
+
+  const reactivateRes = await call(pool, 'PATCH', '/api/admin/users/pending-user/status', 'sandra-user', { status: 'approved' });
+  assert.equal(reactivateRes.response.status, 200);
+  assert.equal(pool.alertContacts.get('pending-user')?.alert_enabled, true);
+  assert.equal(pool.alertContacts.get('pending-user')?.phone_e164, '+250782300441');
+
+  // 4. Clearing phone clears & disables alert contact
+  const clearRes = await call(pool, 'PATCH', '/api/admin/users/pending-user/phone', 'sandra-user', { phone: '' });
+  assert.equal(clearRes.response.status, 200);
+  assert.equal(pool.alertContacts.get('pending-user')?.phone_e164, '');
+  assert.equal(pool.alertContacts.get('pending-user')?.alert_enabled, false);
+
+  // 5. Deleting account removes its alert contact completely
+  const delRes = await call(pool, 'DELETE', '/api/admin/users/pending-user', 'sandra-user');
+  assert.equal(delRes.response.status, 200);
+  assert.equal(pool.alertContacts.has('pending-user'), false);
+
+  // 6. Reject invalid phone number
+  const invalidRes = await call(pool, 'PATCH', '/api/admin/users/reject-user/phone', 'sandra-user', {
     phone: '12345'
   });
   assert.equal(invalidRes.response.status, 400);
   assert.equal(invalidRes.data.error, 'invalid_phone');
 
-  // 3. Non-admin cannot update another user's phone
-  const forbiddenRes = await call(pool, 'PATCH', '/api/admin/users/regular-admin/phone', 'pending-user', {
+  // 7. Non-admin cannot update another user's phone
+  const forbiddenRes = await call(pool, 'PATCH', '/api/admin/users/regular-admin/phone', 'reject-user', {
     phone: '0782300441'
   });
   assert.equal(forbiddenRes.response.status, 403);

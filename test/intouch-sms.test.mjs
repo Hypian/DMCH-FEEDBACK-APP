@@ -23,7 +23,7 @@ import {
   analyzeFeedback,
   evaluateKeywords
 } from '../backend/sentiment-analyzer.mjs';
-import { sendAlert, queueFeedbackAlerts, calculateRetryBackoff } from '../backend/alert-dispatcher.mjs';
+import { sendAlert, queueFeedbackAlerts, processPendingAlerts, calculateRetryBackoff } from '../backend/alert-dispatcher.mjs';
 
 // ─── 1. Phone Formatting Tests ────────────────────────────────────────────────
 
@@ -103,7 +103,8 @@ test('InTouch SMS Privacy Guarantee: payload NEVER exposes patient PII or raw co
   assert.ok(!smsText.includes(patientPrivateInfo.rawComment), 'SMS must NOT contain raw patient text');
 
   // Verify structural tags and GSM-safe character set (no [ ] | { } \ ^ ~)
-  assert.ok(smsText.includes('DMCH ALERT (CRITICAL - CLINICAL)'));
+  assert.ok(smsText.includes('DMCH ALERT (CRITICAL)'));
+  assert.ok(!smsText.includes('CLINICAL'));
   assert.ok(smsText.includes('Surgical ICU'));
   assert.ok(smsText.includes('Review securely: https://dmc.rw#admin'));
   assert.equal(/[\[\]\{\}\|\\\^~]/.test(smsText), false, 'SMS must not contain GSM 03.38 extension table characters');
@@ -113,14 +114,13 @@ test('InTouch SMS Privacy Guarantee: Escalation alert formatting', () => {
   const escalationText = buildIntouchSmsText({
     feedbackId: 'fb-esc-202',
     severity: 'high',
-    targetCategory: 'managing_director',
     departmentName: 'Finance & Administration',
     reason: 'UNACKNOWLEDGED ESCALATION: Malpractice and lawsuit claim',
     language: 'fr',
     isEscalation: true
   });
 
-  assert.ok(escalationText.includes('DMCH ESCALATION (HIGH - MD)'));
+  assert.ok(escalationText.includes('DMCH ESCALATION (HIGH)'));
   assert.ok(escalationText.includes('Finance & Administration'));
   assert.ok(escalationText.includes('Lang: FR'));
 });
@@ -140,7 +140,6 @@ test('InTouch SMS Summary: extracts department, complaint, wait time, patient co
   // Test buildIntouchSmsText with answers
   const smsText = buildIntouchSmsText({
     severity: 'high',
-    targetCategory: 'clinical',
     departmentName: 'Emergency & observation',
     complaint: 'Severe delay in triage and unaddressed pain',
     language: 'en',
@@ -148,7 +147,7 @@ test('InTouch SMS Summary: extracts department, complaint, wait time, patient co
     dashboardUrl: 'https://dmc.rw#admin'
   });
 
-  assert.ok(smsText.includes('DMCH ALERT (HIGH - CLINICAL)'));
+  assert.ok(smsText.includes('DMCH ALERT (HIGH)'));
   assert.ok(smsText.includes('Emergency & observation: Severe delay in triage and unaddressed pain'));
   assert.ok(smsText.includes('Wait: >2h'));
   assert.ok(smsText.includes('Patient: New'));
@@ -239,7 +238,8 @@ test('sendIntouchSms: Live API POST uses Basic Auth, correct endpoint and URL en
   const parsedBody = new URLSearchParams(capturedBody);
   assert.equal(parsedBody.get('recipients'), '0782300441');
   assert.equal(parsedBody.get('sender'), 'InTouch');
-  assert.ok(parsedBody.get('message').includes('DMCH ALERT (HIGH - PR)'));
+  assert.ok(parsedBody.get('message').includes('DMCH ALERT (HIGH)'));
+  assert.ok(!parsedBody.get('message').includes(' - PR'));
   assert.ok(parsedBody.get('dlrurl').includes('/webhooks/intouch'));
 
   // Verify returned result
@@ -329,7 +329,7 @@ test('sendAlertEmail operates in dry-run mode and validates email format', async
   );
 });
 
-// ─── 7. Alert Rules & Category-Based Routing Tests ───────────────────────────
+// ─── 7. Alert Rules & Category-Free Broadcast Routing Tests ──────────────────
 
 test('normalizeAlertText and findMatchingKeyword identify clinical harm across languages', () => {
   assert.equal(
@@ -341,19 +341,14 @@ test('normalizeAlertText and findMatchingKeyword identify clinical harm across l
   assert.ok(findMatchingKeyword('urgence absolue avec hemorragie interne', SEVERITY_KEYWORDS.critical.fr));
 });
 
-test('E.164 validation, retry backoff, and category-based routing (Clinical, PR, MD)', async () => {
+test('E.164 validation, retry backoff, and category-free routing to all registered accounts', async () => {
   assert.equal(isValidE164('+250788123456'), true);
   assert.equal(isValidE164('0788123456'), false);
   assert.equal(sanitizeE164(' +250 788-123-456 '), '+250788123456');
   assert.equal(calculateRetryBackoff(1), 60 * 1000);
   assert.equal(calculateRetryBackoff(2), 5 * 60 * 1000);
 
-  // Category classification
-  assert.equal(evaluateKeywords('The patient has high fever and severe wound infection.').targetCategory, 'clinical');
-  assert.equal(evaluateKeywords('The receptionist was rude, the queue was slow and the room was cold.').targetCategory, 'public_relations');
-  assert.equal(evaluateKeywords('Umukozi wo kwa muganga yansabye ruswa kugira ngo ampe imiti.').targetCategory, 'managing_director');
-
-  // Gemini LLM response schema
+  // Gemini LLM response schema (no category required)
   const llmRes = await analyzeFeedback('Patient is bleeding heavily after injection.', {
     apiKey: 'mock-gemini-key',
     fetchImpl: async () => ({
@@ -368,7 +363,6 @@ test('E.164 validation, retry backoff, and category-based routing (Clinical, PR,
                 urgent: true,
                 needs_attention: true,
                 severity: 'critical',
-                target_category: 'clinical',
                 reason: 'Patient sustained injury and is experiencing hemorrhage.'
               })
             }]
@@ -377,55 +371,74 @@ test('E.164 validation, retry backoff, and category-based routing (Clinical, PR,
       })
     })
   });
-  assert.equal(llmRes.target_category, 'clinical');
   assert.equal(llmRes.severity, 'critical');
+  assert.equal(llmRes.urgent, true);
+  assert.equal('target_category' in llmRes, false);
 
-  // Category routing via queueFeedbackAlerts
+  // Category-free routing: ALL registered accounts with phone numbers receive every SMS alert
   const staffDirectory = [
-    { id: 's-clin', name: 'Dr. Keza', phone_e164: '+250788111000', email: 'keza@dmc.rw', department_id: 'dept-1', target_category: 'clinical', is_duty_manager: false, min_severity: 'normal', sms_enabled: true, email_enabled: true },
-    { id: 's-pr', name: 'Claire (PR)', phone_e164: '+250788222000', email: 'pr@dmc.rw', department_id: null, target_category: 'public_relations', is_duty_manager: false, min_severity: 'normal', sms_enabled: true, email_enabled: true },
-    { id: 's-md', name: 'Dr. Gisa (MD)', phone_e164: '+250788333000', email: 'md@dmc.rw', department_id: null, target_category: 'managing_director', is_duty_manager: true, min_severity: 'normal', sms_enabled: true, email_enabled: true }
+    { id: 's-1', user_id: 'u-1', name: 'Dr. Keza', phone_e164: '+250788111000', email: '', department_id: null, is_duty_manager: false, min_severity: 'normal', sms_enabled: true, email_enabled: true },
+    { id: 's-2', user_id: 'u-2', name: 'Claire', phone_e164: '+250788222000', email: '', department_id: null, is_duty_manager: false, min_severity: 'normal', sms_enabled: true, email_enabled: true },
+    { id: 's-3', user_id: 'u-3', name: 'Dr. Gisa', phone_e164: '+250788333000', email: '', department_id: null, is_duty_manager: false, min_severity: 'normal', sms_enabled: true, email_enabled: true },
+    // Duplicate phone number should be deduplicated
+    { id: 's-dup', user_id: 'u-4', name: 'Duplicate Phone', phone_e164: '0788333000', email: '', department_id: null, is_duty_manager: false, min_severity: 'normal', sms_enabled: true, email_enabled: true }
   ];
 
   const queued = [];
   const client = {
     query: async (sql, params) => {
+      if (sql.includes('insert into public.staff_alert_contacts')) return { rowCount: 0, rows: [] };
       if (sql.includes('from public.staff_alert_contacts')) return { rows: staffDirectory };
-      if (sql.includes('count(*) as count')) return { rows: [{ count: 0 }] };
+      if (sql.includes('count(*)::int as count')) return { rows: [{ count: 0 }] };
       if (sql.includes('insert into public.alert_outbox')) {
-        queued.push({ recipientName: params[4], severity: params[7], targetCategory: params[8], channel: params[9], provider: params[10] });
-        return { rowCount: 1, rows: [{ id: 'outbox-1' }] };
+        queued.push({
+          feedbackId: params[0],
+          recipientPhone: params[2],
+          recipientName: params[4],
+          severity: params[7],
+          targetCategory: params[8],
+          channel: params[9],
+          provider: params[10]
+        });
+        return { rowCount: 1, rows: [{ id: `outbox-${queued.length}` }] };
       }
       return { rows: [] };
     }
   };
 
-  await queueFeedbackAlerts(client, {
+  // 1. Critical alert routes via SMS to ALL 3 unique account holders (not filtered by category)
+  const criticalCount = await queueFeedbackAlerts(client, {
     feedbackId: 'fb-1',
     departmentId: 'dept-1',
     departmentName: 'Surgery',
-    decision: { flag: true, severity: 'critical', targetCategory: 'clinical', reasons: ['Hemorrhage'] }
+    decision: { flag: true, severity: 'critical', reasons: ['Hemorrhage'] }
   });
-  assert.equal(queued[0].recipientName, 'Dr. Keza');
-  assert.equal(queued[0].channel, 'sms');
+  assert.equal(criticalCount, 3);
+  assert.deepEqual(
+    queued.filter((q) => q.feedbackId === 'fb-1').map((q) => q.recipientName),
+    ['Dr. Keza', 'Claire', 'Dr. Gisa']
+  );
+  assert.equal(queued.filter((q) => q.feedbackId === 'fb-1').every((q) => q.channel === 'sms' && q.targetCategory === 'all'), true);
 
-  await queueFeedbackAlerts(client, {
+  // 2. Normal alert with phone-only accounts falls back to SMS for ALL 3 accounts
+  const normalCount = await queueFeedbackAlerts(client, {
     feedbackId: 'fb-2',
     departmentId: 'dept-1',
     departmentName: 'Surgery',
-    decision: { flag: true, severity: 'normal', targetCategory: 'public_relations', reasons: ['Queue delay'] }
+    decision: { flag: true, severity: 'normal', reasons: ['Queue delay'] }
   });
-  assert.equal(queued[1].recipientName, 'Claire (PR)');
-  assert.equal(queued[1].channel, 'email');
+  assert.equal(normalCount, 3);
+  assert.equal(queued.filter((q) => q.feedbackId === 'fb-2').every((q) => q.channel === 'sms'), true);
 
-  await queueFeedbackAlerts(client, {
+  // 3. High alert routes via SMS to ALL 3 accounts
+  const highCount = await queueFeedbackAlerts(client, {
     feedbackId: 'fb-3',
     departmentId: 'dept-1',
     departmentName: 'Surgery',
-    decision: { flag: true, severity: 'high', targetCategory: 'managing_director', reasons: ['Bribery complaint'] }
+    decision: { flag: true, severity: 'high', reasons: ['Staff conduct concern'] }
   });
-  assert.equal(queued[2].recipientName, 'Dr. Gisa (MD)');
-  assert.equal(queued[2].channel, 'sms');
+  assert.equal(highCount, 3);
+  assert.equal(queued.filter((q) => q.feedbackId === 'fb-3').every((q) => q.channel === 'sms'), true);
 
   // Verify satisfaction scale (q8: 0 = 5★ Very Satisfied, 4 = 1★ Very Dissatisfied, 3 = 2★ Dissatisfied)
   const fiveStarDecision = needsAttention({ answers: { q8: 0 }, text: 'Great service' }, { sentiment: 'positive', urgent: false, language: 'en' });
@@ -434,10 +447,111 @@ test('E.164 validation, retry backoff, and category-based routing (Clinical, PR,
   const oneStarDecision = needsAttention({ answers: { q8: 4 }, text: '' }, { sentiment: 'neutral', urgent: false });
   assert.equal(oneStarDecision.flag, true);
   assert.equal(oneStarDecision.severity, 'high');
+  assert.equal('targetCategory' in oneStarDecision, false);
 
   const twoStarDecision = needsAttention({ answers: { q8: 3 }, text: '' }, { sentiment: 'neutral', urgent: false });
   assert.equal(twoStarDecision.flag, true);
   assert.equal(twoStarDecision.severity, 'high');
+});
+
+test('processPendingAlerts resolves updated account phone number before sending SMS and skips inactive accounts', async () => {
+  process.env.ALERTS_DRY_RUN = 'true';
+  const sentUpdates = [];
+  const failedUpdates = [];
+  const outboxRows = [
+    {
+      id: 'out-1',
+      feedback_id: 'fb-live',
+      recipient_id: 'contact-1',
+      recipient_phone: '+250788000111', // old phone captured when queued
+      recipient_email: '',
+      recipient_name: 'Old Name',
+      department_name: 'OPD',
+      severity: 'high',
+      channel: 'sms',
+      provider: 'intouch',
+      reason: 'Low rating',
+      detected_language: 'en',
+      attempts: 0,
+      max_attempts: 5,
+      metadata: {}
+    },
+    {
+      id: 'out-2',
+      feedback_id: 'fb-live',
+      recipient_id: 'contact-deactivated',
+      recipient_phone: '+250788000222',
+      recipient_email: '',
+      recipient_name: 'Deactivated User',
+      department_name: 'OPD',
+      severity: 'high',
+      channel: 'sms',
+      provider: 'intouch',
+      reason: 'Low rating',
+      detected_language: 'en',
+      attempts: 0,
+      max_attempts: 5,
+      metadata: {}
+    }
+  ];
+
+  const pool = {
+    async connect() {
+      return {
+        async query(sql) {
+          if (sql.includes('from public.alert_outbox')) return { rows: outboxRows };
+          return { rows: [], rowCount: 0 };
+        },
+        release() {}
+      };
+    },
+    async query(sql, params = []) {
+      if (sql.includes('from public.staff_alert_contacts as c') && params[0] === 'contact-1') {
+        return {
+          rowCount: 1,
+          rows: [{
+            alert_enabled: true,
+            sms_enabled: true,
+            name: 'Updated Name',
+            phone_e164: '+250788999777', // updated account phone
+            email: '',
+            user_id: 'u-1',
+            linked_user_id: 'u-1',
+            account_status: 'approved'
+          }]
+        };
+      }
+      if (sql.includes('from public.staff_alert_contacts as c') && params[0] === 'contact-deactivated') {
+        return {
+          rowCount: 1,
+          rows: [{
+            alert_enabled: false,
+            sms_enabled: false,
+            name: 'Deactivated User',
+            phone_e164: '+250788000222',
+            email: '',
+            user_id: 'u-2',
+            linked_user_id: 'u-2',
+            account_status: 'deactivated'
+          }]
+        };
+      }
+      if (sql.includes("set status = 'sent'")) {
+        sentUpdates.push({ phone: params[0], name: params[1], id: params[3] });
+      } else if (sql.includes("set status = 'failed'")) {
+        failedUpdates.push({ id: params[0] });
+      }
+      return { rows: [], rowCount: 1 };
+    }
+  };
+
+  const result = await processPendingAlerts(pool);
+  assert.equal(result.succeeded, 1);
+  assert.equal(sentUpdates.length, 1);
+  assert.equal(sentUpdates[0].phone, '+250788999777', 'Must dispatch and record the updated phone number');
+  assert.equal(sentUpdates[0].name, 'Updated Name');
+  assert.equal(failedUpdates.length, 1);
+  assert.equal(failedUpdates[0].id, 'out-2', 'Deactivated account must not receive SMS');
 });
 
 

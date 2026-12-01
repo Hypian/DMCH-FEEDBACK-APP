@@ -127,7 +127,6 @@ form?.addEventListener('submit', (event) => {
     const password = String(values.get('password') || '');
     const confirmPassword = String(values.get('confirm_password') || '');
     const rawPhone = String(values.get('phone') || '').trim();
-    const category = String(values.get('category') || 'clinical').trim();
 
     if (fullName.length < 2) return showMessage('Enter your full name.');
     if (!/^[a-zA-Z0-9_.]{3,30}$/.test(username)) {
@@ -152,8 +151,7 @@ form?.addEventListener('submit', (event) => {
     return runRequest('Creating account…', 'signup', async () => {
       const { error } = await signUp(username, password, {
         fullName,
-        phone: cleanPhone || undefined,
-        category: category || 'clinical'
+        phone: cleanPhone || undefined
       });
       if (error) throw error;
       showApprovalDialog('pending', true);

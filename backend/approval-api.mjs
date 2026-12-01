@@ -1,5 +1,10 @@
 import { recordAuditEvent } from './audit-log.mjs';
-import { syncUserAlertContact, normalizePhoneE164 } from './services/contact-sync.mjs';
+import {
+  syncUserAlertContact,
+  disableUserAlertContact,
+  removeUserAlertContact,
+  normalizePhoneE164
+} from './services/contact-sync.mjs';
 import { isValidIntouchPhone, isValidE164 } from './services/intouch.js';
 
 function sendJson(response, status, body) {
@@ -359,7 +364,6 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
       result = await pool.query(
         `select auth_user.id as user_id, auth_user.name, auth_user.username,
                 coalesce(auth_user.phone, '') as phone,
-                coalesce(auth_user.category, 'clinical') as category,
                 case when approval.status = 'deactivated' then 'deactivated'
                      when admin.user_id is not null then 'approved'
                      else coalesce(approval.status, 'pending')
@@ -484,6 +488,7 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
         'delete from public.feedback_account_approvals where user_id = $1',
         [targetUserId]
       );
+      await removeUserAlertContact(client, targetUserId);
       try {
         await client.query(
           'delete from public."session" where "userId" = $1',
@@ -554,7 +559,7 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
     }
 
     let phone = body.phone !== undefined ? String(body.phone || '').trim() : null;
-    let category = body.category !== undefined ? String(body.category || '').trim() : null;
+    const rawName = body.name !== undefined ? String(body.name || '').trim() : null;
 
     if (phone) {
       phone = normalizePhoneE164(phone);
@@ -567,13 +572,8 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
       }
     }
 
-    const validCategories = ['clinical', 'public_relations', 'managing_director'];
-    if (category && !validCategories.includes(category)) {
-      category = 'clinical';
-    }
-
     const userRes = await pool.query(
-      'select id, name, username, coalesce(phone, \'\') as phone, coalesce(category, \'clinical\') as category from public."user" where id = $1',
+      'select id, name, username, coalesce(phone, \'\') as phone from public."user" where id = $1',
       [targetUserId]
     );
     if (userRes.rowCount === 0) {
@@ -583,49 +583,59 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
 
     const existingUser = userRes.rows[0];
     const newPhone = phone !== null ? phone : existingUser.phone;
-    const newCategory = category !== null ? category : existingUser.category;
+    const newName = (rawName && rawName.length >= 2) ? rawName : existingUser.name;
 
-    await pool.query(
-      `update public."user"
-       set phone = $1, category = $2
-       where id = $3`,
-      [newPhone, newCategory, targetUserId]
-    ).catch(async () => {
-      return pool.query(
+    if (rawName && rawName.length >= 2 && newName !== existingUser.name) {
+      await pool.query(
+        `update public."user"
+         set phone = $1, name = $2
+         where id = $3`,
+        [newPhone, newName, targetUserId]
+      );
+    } else {
+      await pool.query(
         `update public."user"
          set phone = $1
          where id = $2`,
         [newPhone, targetUserId]
       );
-    });
+    }
+
+    const approvalStatusRes = await pool.query(
+      'select status from public.feedback_account_approvals where user_id = $1',
+      [targetUserId]
+    ).catch(() => ({ rows: [] }));
+    const accountStatus = approvalStatusRes.rows?.[0]?.status;
+    const isBlockedAccount = accountStatus === 'deactivated' || accountStatus === 'rejected';
 
     if (newPhone) {
       await syncUserAlertContact(pool, {
         userId: targetUserId,
-        name: existingUser.name,
+        name: newName,
         username: existingUser.username,
         phone: newPhone,
-        category: newCategory
+        alertEnabled: !isBlockedAccount
       }).catch((err) => console.warn('[CONTACT SYNC WARN]', err.message));
     } else {
-      await pool.query('update public.staff_alert_contacts set alert_enabled = false where user_id = $1', [targetUserId]).catch(() => {});
+      await disableUserAlertContact(pool, targetUserId, { clearPhone: true })
+        .catch((err) => console.warn('[CONTACT SYNC WARN]', err.message));
     }
 
     await recordAuditEvent(pool, {
       actorId: session.user.id,
       action: 'user.phone_updated',
-      summary: `Updated phone number for @${existingUser.username} to ${newPhone || 'none'} (${newCategory}).`,
+      summary: `Updated phone number for @${existingUser.username} to ${newPhone || 'none'}.`,
       targetType: 'account',
       targetId: targetUserId,
-      metadata: { phone: newPhone, category: newCategory }
+      metadata: { phone: newPhone, name: newName }
     });
 
     sendJson(response, 200, {
       ok: true,
       user: {
         id: targetUserId,
-        phone: newPhone,
-        category: newCategory
+        name: newName,
+        phone: newPhone
       }
     });
     return true;
@@ -683,7 +693,7 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
       transactionStarted = true;
       await client.query('select pg_advisory_xact_lock($1)', [74192831]);
       const targetUser = await client.query(
-        'select id, name, username from public."user" where id = $1',
+        'select id, name, username, coalesce(phone, \'\') as phone from public."user" where id = $1',
         [targetUserId]
       );
       if (targetUser.rowCount === 0) {
@@ -730,6 +740,17 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
         [targetUserId, targetStatus, adminSession.user.id]
       );
       const targetProfile = targetUser.rows[0];
+      if (targetStatus === 'deactivated') {
+        await disableUserAlertContact(client, targetUserId);
+      } else if (targetProfile?.phone) {
+        await syncUserAlertContact(client, {
+          userId: targetUserId,
+          name: targetProfile.name,
+          username: targetProfile.username,
+          phone: targetProfile.phone,
+          alertEnabled: true
+        });
+      }
       const targetDisplayName = targetProfile?.name || (targetProfile?.username ? `@${targetProfile.username}` : '') || targetUserId;
       await recordAuditEvent(client, {
         actorId: adminSession.user.id,
@@ -766,7 +787,7 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
       transactionStarted = true;
       await client.query('select pg_advisory_xact_lock($1)', [74192831]);
       const targetUser = await client.query(
-        'select id, name, username from public."user" where id = $1',
+        'select id, name, username, coalesce(phone, \'\') as phone from public."user" where id = $1',
         [roleMatch[1]]
       );
       if (targetUser.rowCount === 0) {
@@ -789,6 +810,15 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
                set status = 'approved', reviewed_at = now(), reviewed_by = $2`,
             [roleMatch[1], adminSession.user.id]
           );
+          if (targetUser.rows[0]?.phone) {
+            await syncUserAlertContact(client, {
+              userId: roleMatch[1],
+              name: targetUser.rows[0].name,
+              username: targetUser.rows[0].username,
+              phone: targetUser.rows[0].phone,
+              alertEnabled: true
+            });
+          }
         } else {
           const targetSupreme = await client.query(
             'select 1 from public.feedback_supreme_admins where user_id = $1',
@@ -892,7 +922,7 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
   try {
     await client.query('begin');
     const targetUser = await client.query(
-      'select id, name, username from public."user" where id = $1',
+      'select id, name, username, coalesce(phone, \'\') as phone from public."user" where id = $1',
       [approvalMatch[1]]
     );
     const result = await client.query(
@@ -908,6 +938,17 @@ export async function handleApprovalApi(request, response, url, { pool, getAuthS
       return true;
     }
     const targetProfile = targetUser.rows[0];
+    if (body.status === 'rejected') {
+      await disableUserAlertContact(client, approvalMatch[1]);
+    } else if (body.status === 'approved' && targetProfile?.phone) {
+      await syncUserAlertContact(client, {
+        userId: approvalMatch[1],
+        name: targetProfile.name,
+        username: targetProfile.username,
+        phone: targetProfile.phone,
+        alertEnabled: true
+      });
+    }
     const targetDisplayName = targetProfile?.name || (targetProfile?.username ? `@${targetProfile.username}` : '') || approvalMatch[1];
     await recordAuditEvent(client, {
       actorId: adminSession.user.id,

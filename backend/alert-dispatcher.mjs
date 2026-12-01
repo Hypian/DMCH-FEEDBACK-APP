@@ -11,6 +11,7 @@
 
 import { sendIntouchSms, isValidIntouchPhone, isValidE164, sanitizeE164, formatIntouchRecipient, extractFeedbackSummary } from './services/intouch.js';
 import { sendAlertEmail, isValidEmail } from './services/mailer.js';
+import { normalizePhoneE164 } from './services/contact-sync.mjs';
 import { recordAuditEvent } from './audit-log.mjs';
 
 export const BACKOFF_SCHEDULE_MINUTES = [1, 5, 15, 30, 60];
@@ -67,7 +68,6 @@ export async function queueFeedbackAlerts(client, {
 
   const severity = decision.severity || 'normal';
   const reason = decision.reasons?.[0] || 'Patient feedback requires review';
-  const targetCategory = decision.targetCategory || 'clinical';
 
   const surveySummary = extractFeedbackSummary(answers);
   const alertMetadata = {
@@ -82,31 +82,67 @@ export async function queueFeedbackAlerts(client, {
   let channel = isImmediateAttention ? 'sms' : 'email';
   let provider = isImmediateAttention ? (process.env.SMS_PROVIDER || 'intouch') : 'nodemailer';
 
-  // 1. Fetch eligible staff contacts
+  // Ensure any registered active user accounts with a phone number have a synced contact row
+  await client.query(
+    `insert into public.staff_alert_contacts
+      (user_id, name, phone_e164, department_id, role, is_duty_manager, alert_enabled, min_severity, target_category, sms_enabled, email_enabled)
+     select u.id,
+            coalesce(nullif(trim(u.name), ''), '@' || u.username, 'Hospital Staff'),
+            trim(u.phone),
+            null,
+            'Staff',
+            false,
+            true,
+            'normal',
+            'all',
+            true,
+            true
+     from public."user" as u
+     left join public.feedback_account_approvals as approval on approval.user_id = u.id
+     where coalesce(trim(u.phone), '') <> ''
+       and coalesce(approval.status, 'pending') not in ('deactivated', 'rejected')
+     on conflict (user_id) do nothing`
+  ).catch(() => {});
+
+  // 1. Fetch ALL eligible active staff contacts (no category filtering; always resolve live user account phone)
   const contactsResult = await client.query(
-    `select id, name, phone_e164, coalesce(email, '') as email, department_id, is_duty_manager, min_severity,
-            coalesce(target_category, 'clinical') as target_category,
-            coalesce(sms_enabled, true) as sms_enabled, coalesce(email_enabled, true) as email_enabled
-     from public.staff_alert_contacts
-     where alert_enabled = true
+    `select c.id,
+            c.user_id,
+            coalesce(nullif(trim(u.name), ''), c.name) as name,
+            case
+              when c.user_id is not null then coalesce(nullif(trim(u.phone), ''), c.phone_e164)
+              else c.phone_e164
+            end as phone_e164,
+            coalesce(c.email, '') as email,
+            c.department_id,
+            c.is_duty_manager,
+            c.min_severity,
+            coalesce(c.sms_enabled, true) as sms_enabled,
+            coalesce(c.email_enabled, true) as email_enabled
+     from public.staff_alert_contacts as c
+     left join public."user" as u on u.id = c.user_id
+     left join public.feedback_account_approvals as approval on approval.user_id = c.user_id
+     where c.alert_enabled = true
        and (
-         department_id = $1
-         or department_id is null
-         or (is_duty_manager = true and ($2 = 'critical' or $3 = 'managing_director'))
-         or target_category = 'managing_director'
-         or target_category = 'public_relations'
+         c.user_id is null
+         or (u.id is not null and coalesce(approval.status, 'pending') not in ('deactivated', 'rejected'))
+       )
+       and (
+         c.department_id = $1
+         or c.department_id is null
+         or (c.is_duty_manager = true and $2 = 'critical')
        )`,
-    [departmentId, severity, targetCategory]
+    [departmentId, severity]
   ).catch(async () => {
-    // Fallback if target_category not yet applied
+    // Fallback if user_id / user join is unavailable on older schema or minimal mock
     return client.query(
       `select id, name, phone_e164, coalesce(email, '') as email, department_id, is_duty_manager, min_severity,
-              'clinical' as target_category,
               coalesce(sms_enabled, true) as sms_enabled, coalesce(email_enabled, true) as email_enabled
        from public.staff_alert_contacts
        where alert_enabled = true
          and (
            department_id = $1
+           or department_id is null
            or (is_duty_manager = true and $2 = 'critical')
          )`,
       [departmentId, severity]
@@ -114,12 +150,12 @@ export async function queueFeedbackAlerts(client, {
       // Fallback if email columns not yet applied
       return client.query(
         `select id, name, phone_e164, '' as email, department_id, is_duty_manager, min_severity,
-                'clinical' as target_category,
                 true as sms_enabled, true as email_enabled
          from public.staff_alert_contacts
          where alert_enabled = true
            and (
              department_id = $1
+             or department_id is null
              or (is_duty_manager = true and $2 = 'critical')
            )`,
         [departmentId, severity]
@@ -127,54 +163,50 @@ export async function queueFeedbackAlerts(client, {
     });
   });
 
-  const filterContacts = (requireCategoryMatch, targetChannel) => contactsResult.rows.filter((contact) => {
-    const contactCat = contact.target_category || 'clinical';
-    if (requireCategoryMatch) {
-      const categoryMatches =
-        contactCat === 'all' ||
-        contactCat === targetCategory ||
-        (targetCategory === 'managing_director' && contact.is_duty_manager);
-      if (!categoryMatches) return false;
+  const filterContacts = (targetChannel) => {
+    const seen = new Set();
+    const matched = [];
+    for (const rawContact of contactsResult.rows || []) {
+      const normalizedPhone = rawContact.phone_e164 ? normalizePhoneE164(rawContact.phone_e164) : '';
+      const contact = { ...rawContact, phone_e164: normalizedPhone };
+
+      // Department-scoped manual contacts only match their assigned department unless duty manager on critical.
+      if (contact.department_id && contact.department_id !== departmentId && !(contact.is_duty_manager && severity === 'critical')) {
+        continue;
+      }
+
+      // Check severity threshold hierarchy: normal (all) < high < critical
+      if (contact.min_severity === 'critical' && severity !== 'critical') continue;
+      if (contact.min_severity === 'high' && severity === 'normal') continue;
+
+      if (targetChannel === 'sms') {
+        if (contact.sms_enabled === false) continue;
+        if (!isValidIntouchPhone(contact.phone_e164) && !isValidE164(contact.phone_e164)) continue;
+        const dedupeKey = formatIntouchRecipient(contact.phone_e164) || contact.phone_e164;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        matched.push(contact);
+      } else {
+        // targetChannel === 'email'
+        if (contact.email_enabled === false || !isValidEmail(contact.email)) continue;
+        const dedupeKey = contact.email.trim().toLowerCase();
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        matched.push(contact);
+      }
     }
+    return matched;
+  };
 
-    // Clinical contacts are department-specific unless they have no department assigned (hospital-wide) or are duty managers.
-    if (contactCat === 'clinical' && contact.department_id && contact.department_id !== departmentId && !contact.is_duty_manager) {
-      return false;
-    }
+  let eligibleContacts = filterContacts(channel);
 
-    // Check severity threshold hierarchy: normal (all) < high < critical
-    if (contact.min_severity === 'critical' && severity !== 'critical') return false;
-    if (contact.min_severity === 'high' && severity === 'normal') return false;
-
-    if (targetChannel === 'sms') {
-      return (contact.sms_enabled !== false) && (isValidIntouchPhone(contact.phone_e164) || isValidE164(contact.phone_e164));
-    }
-    // targetChannel === 'email'
-    return (contact.email_enabled !== false) && isValidEmail(contact.email);
-  });
-
-  let eligibleContacts = filterContacts(true, channel);
-
-  // If normal severity attempted email but matched contacts only have phone numbers (no email configured), fall back to SMS
+  // If normal severity attempted email but staff accounts only have phone numbers configured, fall back to SMS
   if (eligibleContacts.length === 0 && channel === 'email') {
-    const smsMatches = filterContacts(true, 'sms');
+    const smsMatches = filterContacts('sms');
     if (smsMatches.length > 0) {
       channel = 'sms';
       provider = process.env.SMS_PROVIDER || 'intouch';
       eligibleContacts = smsMatches;
-    }
-  }
-
-  // If no contacts exist for the specific category (e.g. only clinical staff registered), route to any active staff contact
-  if (eligibleContacts.length === 0) {
-    eligibleContacts = filterContacts(false, channel);
-    if (eligibleContacts.length === 0 && channel === 'email') {
-      const smsFallbackMatches = filterContacts(false, 'sms');
-      if (smsFallbackMatches.length > 0) {
-        channel = 'sms';
-        provider = process.env.SMS_PROVIDER || 'intouch';
-        eligibleContacts = smsFallbackMatches;
-      }
     }
   }
 
@@ -189,7 +221,6 @@ export async function queueFeedbackAlerts(client, {
           phone_e164: fallbackPhone,
           email: '',
           department_id: departmentId,
-          target_category: targetCategory,
           is_duty_manager: true
         });
       }
@@ -202,7 +233,6 @@ export async function queueFeedbackAlerts(client, {
           phone_e164: '',
           email: fallbackEmail,
           department_id: departmentId,
-          target_category: targetCategory,
           is_duty_manager: true
         });
       }
@@ -210,7 +240,7 @@ export async function queueFeedbackAlerts(client, {
   }
 
   if (eligibleContacts.length === 0) {
-    console.warn(`[ALERT DISPATCHER] No eligible ${channel.toUpperCase()} contacts found for department: ${departmentName} (${severity} / ${targetCategory}).`);
+    console.warn(`[ALERT DISPATCHER] No eligible ${channel.toUpperCase()} contacts found for department: ${departmentName} (${severity}).`);
     return 0;
   }
 
@@ -251,7 +281,7 @@ export async function queueFeedbackAlerts(client, {
         departmentId,
         departmentName,
         severity,
-        targetCategory,
+        'all',
         channel,
         provider,
         reason,
@@ -275,7 +305,7 @@ export async function queueFeedbackAlerts(client, {
           departmentId,
           departmentName,
           severity,
-          targetCategory,
+          'all',
           channel,
           provider,
           reason,
@@ -314,16 +344,15 @@ export async function queueFeedbackAlerts(client, {
   await recordAuditEvent(client, {
     actorId: null,
     action: 'feedback.alert_queued',
-    summary: `Queued ${queuedCount} ${channel.toUpperCase()} alert(s) via ${provider} for ${departmentName} (${severity} / ${targetCategory}).`,
+    summary: `Queued ${queuedCount} ${channel.toUpperCase()} alert(s) via ${provider} for ${departmentName} (${severity}).`,
     targetType: 'feedback',
     targetId: feedbackId,
     metadata: {
       severity,
-      targetCategory,
       channel,
       provider,
       reason,
-      recipients: eligibleContacts.map((c) => ({ name: c.name, phone: c.phone_e164, email: c.email, category: c.target_category }))
+      recipients: eligibleContacts.map((c) => ({ name: c.name, phone: c.phone_e164, email: c.email }))
     }
   });
 
@@ -353,7 +382,7 @@ export async function processPendingAlerts(pool, options = {}) {
     const outboxRows = await client.query(
       `select id, feedback_id, recipient_id, recipient_phone,
               coalesce(recipient_email, '') as recipient_email, recipient_name,
-              department_name, severity, coalesce(target_category, 'clinical') as target_category,
+              department_name, severity,
               coalesce(channel, case when severity in ('critical', 'high') then 'sms' else 'email' end) as channel,
               coalesce(provider, case when severity in ('critical', 'high') then $2 else 'nodemailer' end) as provider,
               reason, detected_language, attempts, max_attempts,
@@ -372,7 +401,7 @@ export async function processPendingAlerts(pool, options = {}) {
       return client.query(
         `select id, feedback_id, recipient_id, recipient_phone,
                 coalesce(recipient_email, '') as recipient_email, recipient_name,
-                department_name, severity, coalesce(target_category, 'clinical') as target_category,
+                department_name, severity,
                 coalesce(channel, case when severity in ('critical', 'high') then 'sms' else 'email' end) as channel,
                 coalesce(provider, case when severity in ('critical', 'high') then $2 else 'nodemailer' end) as provider,
                 reason, detected_language, attempts, max_attempts,
@@ -391,7 +420,7 @@ export async function processPendingAlerts(pool, options = {}) {
         return client.query(
           `select id, feedback_id, recipient_id, recipient_phone,
                   '' as recipient_email, recipient_name,
-                  department_name, severity, 'clinical' as target_category, 'sms' as channel,
+                  department_name, severity, 'sms' as channel,
                   coalesce(provider, 'intouch') as provider,
                   reason, detected_language, attempts, max_attempts,
                   '{}'::jsonb as metadata
@@ -429,18 +458,72 @@ export async function processPendingAlerts(pool, options = {}) {
     await Promise.allSettled(
       outboxRows.rows.map(async (row) => {
         processed += 1;
+        let livePhone = row.recipient_phone;
+        let liveName = row.recipient_name;
+        let liveEmail = row.recipient_email;
+
+        // Resolve the latest phone/name from the linked contact/account right before dispatch
+        if (row.recipient_id) {
+          const latestContact = await pool.query(
+            `select c.alert_enabled, c.sms_enabled,
+                    coalesce(nullif(trim(u.name), ''), c.name) as name,
+                    case
+                      when c.user_id is not null then coalesce(nullif(trim(u.phone), ''), c.phone_e164)
+                      else c.phone_e164
+                    end as phone_e164,
+                    coalesce(c.email, '') as email,
+                    c.user_id,
+                    u.id as linked_user_id,
+                    coalesce(approval.status, 'pending') as account_status
+             from public.staff_alert_contacts as c
+             left join public."user" as u on u.id = c.user_id
+             left join public.feedback_account_approvals as approval on approval.user_id = c.user_id
+             where c.id = $1`,
+            [row.recipient_id]
+          ).catch(() => null);
+
+          if (latestContact && latestContact.rowCount === 0) {
+            await pool.query(
+              `update public.alert_outbox
+               set status = 'failed',
+                   attempts = max_attempts,
+                   last_error = 'Recipient contact was removed.'
+               where id = $1`,
+              [row.id]
+            ).catch(() => {});
+            return;
+          }
+          const c = latestContact?.rows?.[0];
+          if (c) {
+            const accountBlocked = c.user_id && (!c.linked_user_id || c.account_status === 'deactivated' || c.account_status === 'rejected');
+            if (accountBlocked || c.alert_enabled === false || (row.channel === 'sms' && c.sms_enabled === false)) {
+              await pool.query(
+                `update public.alert_outbox
+                 set status = 'failed',
+                     attempts = max_attempts,
+                     last_error = 'Recipient alerts disabled or account inactive.'
+                 where id = $1`,
+                [row.id]
+              ).catch(() => {});
+              return;
+            }
+            if (c.phone_e164) livePhone = normalizePhoneE164(c.phone_e164);
+            if (c.name) liveName = c.name;
+            if (c.email) liveEmail = c.email;
+          }
+        }
+
         const recipient = {
           id: row.recipient_id,
-          name: row.recipient_name,
-          phone_e164: row.recipient_phone,
-          email: row.recipient_email
+          name: liveName,
+          phone_e164: livePhone,
+          email: liveEmail
         };
 
         const meta = (row.metadata && typeof row.metadata === 'object') ? row.metadata : {};
         const payload = {
           feedbackId: row.feedback_id,
           severity: row.severity,
-          targetCategory: row.target_category,
           departmentName: row.department_name,
           reason: row.reason,
           complaint: row.reason,
@@ -463,10 +546,12 @@ export async function processPendingAlerts(pool, options = {}) {
              set status = 'sent',
                  sent_at = now(),
                  attempts = attempts + 1,
-                 provider_message_id = $1,
+                 recipient_phone = $1,
+                 recipient_name = $2,
+                 provider_message_id = $3,
                  last_error = null
-             where id = $2`,
-            [sendResult.messageId || 'sent_mock', row.id]
+             where id = $4`,
+            [livePhone || '', liveName || '', sendResult.messageId || 'sent_mock', row.id]
           );
           succeeded += 1;
         } catch (err) {
@@ -527,18 +612,47 @@ export async function processAlertEscalations(pool) {
     );
 
     for (const alert of unacked.rows) {
-      // Find duty manager contact for escalation
+      // Find duty manager contacts for escalation, falling back to all active SMS contacts
       const dutyManagerRes = await client.query(
-        `select id, name, phone_e164, coalesce(email, '') as email
-         from public.staff_alert_contacts
-         where is_duty_manager = true
-           and alert_enabled = true
-         limit 1`
-      );
+        `select c.id,
+                coalesce(nullif(trim(u.name), ''), c.name) as name,
+                case
+                  when c.user_id is not null then coalesce(nullif(trim(u.phone), ''), c.phone_e164)
+                  else c.phone_e164
+                end as phone_e164,
+                coalesce(c.email, '') as email,
+                c.is_duty_manager
+         from public.staff_alert_contacts as c
+         left join public."user" as u on u.id = c.user_id
+         left join public.feedback_account_approvals as approval on approval.user_id = c.user_id
+         where c.alert_enabled = true
+           and coalesce(c.sms_enabled, true) = true
+           and (
+             c.user_id is null
+             or (u.id is not null and coalesce(approval.status, 'pending') not in ('deactivated', 'rejected'))
+           )
+         order by c.is_duty_manager desc`
+      ).catch(async () => {
+        return client.query(
+          `select id, name, phone_e164, coalesce(email, '') as email, is_duty_manager
+           from public.staff_alert_contacts
+           where alert_enabled = true
+           order by is_duty_manager desc`
+        );
+      });
 
-      const dutyManager = dutyManagerRes.rows[0];
-      if (dutyManager && (isValidIntouchPhone(dutyManager.phone_e164) || isValidE164(dutyManager.phone_e164))) {
-        await sendAlert(dutyManager, {
+      const dutyManagers = (dutyManagerRes.rows || []).filter((r) => r.is_duty_manager);
+      const targets = dutyManagers.length > 0 ? dutyManagers : (dutyManagerRes.rows || []);
+      const seenPhones = new Set();
+
+      for (const target of targets) {
+        const livePhone = target.phone_e164 ? normalizePhoneE164(target.phone_e164) : '';
+        if (!isValidIntouchPhone(livePhone) && !isValidE164(livePhone)) continue;
+        const key = formatIntouchRecipient(livePhone) || livePhone;
+        if (seenPhones.has(key)) continue;
+        seenPhones.add(key);
+
+        await sendAlert({ ...target, phone_e164: livePhone }, {
           feedbackId: alert.feedback_id,
           severity: alert.severity,
           departmentName: alert.department_name,

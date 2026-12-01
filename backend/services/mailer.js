@@ -40,13 +40,9 @@ export function buildAlertEmailContent(payload = {}) {
   const dashboardLink = payload.dashboardUrl || `${process.env.BETTER_AUTH_URL || 'https://dmc.rw'}#admin`;
   const isEscalation = Boolean(payload.isEscalation);
 
-  const categoryLabel = payload.targetCategory
-    ? (payload.targetCategory === 'managing_director' ? 'Managing Director' : payload.targetCategory === 'public_relations' ? 'Public Relations' : 'Clinical')
-    : null;
-
   const subjectPrefix = isEscalation
     ? `[DMCH ESCALATION - ${severity}]`
-    : `[DMCH Feedback Alert - ${severity}${categoryLabel ? ' | ' + categoryLabel.toUpperCase() : ''}]`;
+    : `[DMCH Feedback Alert - ${severity}]`;
   const subject = `${subjectPrefix} ${department}: ${reason}`;
 
   const badgeColor = severity === 'CRITICAL'
@@ -63,7 +59,7 @@ export function buildAlertEmailContent(payload = {}) {
   const plainText = `${subject}
 
 Department: ${department}
-${categoryLabel ? `Audience / Category: ${categoryLabel}\n` : ''}Severity: ${severity}
+Severity: ${severity}
 Complaint / Reason: ${reason}
 ${waitTime ? `Wait Time: ${waitTime}\n` : ''}${patientType ? `Patient Category: ${patientType}\n` : ''}${visitTime ? `Visit Time: ${visitTime}\n` : ''}Detected Language: ${language}
 
@@ -94,7 +90,7 @@ Notice: To protect patient privacy, patient identification and verbatim clinical
     <tr>
       <td style="padding: 32px;">
         <div style="display: inline-block; padding: 4px 12px; font-size: 12px; font-weight: 700; color: #ffffff; background-color: ${badgeColor}; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 16px;">
-          ${isEscalation ? 'ESCALATION • ' : ''}${escapeHtml(severity)} PRIORITY${categoryLabel ? ' • ' + escapeHtml(categoryLabel.toUpperCase()) : ''}
+          ${isEscalation ? 'ESCALATION • ' : ''}${escapeHtml(severity)} PRIORITY
         </div>
 
         <h3 style="margin: 0 0 16px; font-size: 18px; font-weight: 600; color: #0f172a;">
@@ -106,10 +102,6 @@ Notice: To protect patient privacy, patient identification and verbatim clinical
             <td style="padding: 8px 0; color: #64748b; font-size: 14px; width: 140px; font-weight: 500;">Department:</td>
             <td style="padding: 8px 0; color: #0f172a; font-size: 14px; font-weight: 600;">${escapeHtml(department)}</td>
           </tr>
-          ${categoryLabel ? `<tr>
-            <td style="padding: 8px 0; color: #64748b; font-size: 14px; font-weight: 500;">Target Audience:</td>
-            <td style="padding: 8px 0; color: #0f172a; font-size: 14px; font-weight: 600;">${escapeHtml(categoryLabel)}</td>
-          </tr>` : ''}
           <tr>
             <td style="padding: 8px 0; color: #64748b; font-size: 14px; font-weight: 500;">Complaint / Reason:</td>
             <td style="padding: 8px 0; color: #0f172a; font-size: 14px; font-weight: 600;">${escapeHtml(reason)}</td>

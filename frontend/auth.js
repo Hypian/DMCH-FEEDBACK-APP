@@ -206,7 +206,7 @@ function emitAuthState(event, session = null) {
   }));
 }
 
-export async function signUp(username, password, { fullName, phone, category } = {}) {
+export async function signUp(username, password, { fullName, phone } = {}) {
   const normalizedUsername = username.trim().toLowerCase();
   const payload = {
     name: fullName ? fullName.trim() : normalizedUsername,
@@ -215,7 +215,6 @@ export async function signUp(username, password, { fullName, phone, category } =
     password
   };
   if (phone) payload.phone = phone;
-  if (category) payload.category = category;
 
   const data = await request('sign-up/email', payload);
   emitAuthState('SIGNED_UP', data);
