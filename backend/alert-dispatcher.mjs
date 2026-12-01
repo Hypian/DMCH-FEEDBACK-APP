@@ -102,7 +102,7 @@ export async function queueFeedbackAlerts(client, {
      where coalesce(trim(u.phone), '') <> ''
        and coalesce(approval.status, 'pending') not in ('deactivated', 'rejected')
      on conflict (user_id) do nothing`
-  ).catch(() => {});
+  ).catch(() => { });
 
   // 1. Fetch ALL eligible active staff contacts (no category filtering; always resolve live user account phone)
   const contactsResult = await client.query(
@@ -396,7 +396,7 @@ export async function processPendingAlerts(pool, options = {}) {
        for update skip locked`,
       [limit, defaultSmsProvider]
     ).catch(async () => {
-      await client.query('rollback').catch(() => {});
+      await client.query('rollback').catch(() => { });
       await client.query('begin');
       return client.query(
         `select id, feedback_id, recipient_id, recipient_phone,
@@ -415,7 +415,7 @@ export async function processPendingAlerts(pool, options = {}) {
          for update skip locked`,
         [limit, defaultSmsProvider]
       ).catch(async () => {
-        await client.query('rollback').catch(() => {});
+        await client.query('rollback').catch(() => { });
         await client.query('begin');
         return client.query(
           `select id, feedback_id, recipient_id, recipient_phone,
@@ -490,7 +490,7 @@ export async function processPendingAlerts(pool, options = {}) {
                    last_error = 'Recipient contact was removed.'
                where id = $1`,
               [row.id]
-            ).catch(() => {});
+            ).catch(() => { });
             return;
           }
           const c = latestContact?.rows?.[0];
@@ -504,7 +504,7 @@ export async function processPendingAlerts(pool, options = {}) {
                      last_error = 'Recipient alerts disabled or account inactive.'
                  where id = $1`,
                 [row.id]
-              ).catch(() => {});
+              ).catch(() => { });
               return;
             }
             if (c.phone_e164) livePhone = normalizePhoneE164(c.phone_e164);
@@ -573,7 +573,7 @@ export async function processPendingAlerts(pool, options = {}) {
       })
     );
   } catch (error) {
-    await client.query('rollback').catch(() => {});
+    await client.query('rollback').catch(() => { });
     console.error('[ALERT DISPATCHER ERROR]', error.message);
   } finally {
     client.release();
