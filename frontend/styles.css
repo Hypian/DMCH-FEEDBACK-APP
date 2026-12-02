@@ -80,12 +80,29 @@
   --radius-xl:  28px;
   --radius-pill: 999px;
 
-  --ease-smooth: cubic-bezier(.22,.68,0,1.2);
-  --ease-out:    cubic-bezier(.22,1,.36,1);   /* UPGRADE: easeOutQuint for a calmer settle */
-  --ease-in-out: cubic-bezier(.4,0,.2,1);
-  --dur-fast:   .16s;
-  --dur:        .22s;
-  --dur-slow:   .45s;
+  /* Architectural Modal System (concentric radii: R_outer - gap = R_inner) */
+  --modal-radius-shell:   14px;
+  --modal-radius-panel:   10px;
+  --modal-radius-control: 8px;
+  --modal-radius-badge:   6px;
+  --modal-hairline:       rgba(23, 38, 60, 0.11);
+  --modal-hairline-soft:  rgba(23, 38, 60, 0.07);
+  --modal-surface-chrome: #FAF9F7;
+  --modal-shadow-elevated:
+    0 0 0 1px rgba(23, 38, 60, 0.08),
+    0 2px 4px rgba(15, 26, 42, 0.06),
+    0 18px 42px -10px rgba(15, 26, 42, 0.22),
+    0 38px 84px -18px rgba(15, 26, 42, 0.26);
+
+  --ease-smooth:        cubic-bezier(.22,.68,0,1.2);
+  --ease-spring-snappy: cubic-bezier(.22,1.15,.36,1);
+  --ease-rubber:        cubic-bezier(.2,1.18,.32,1);
+  --ease-out:           cubic-bezier(.22,1,.36,1);   /* UPGRADE: easeOutQuint for a calmer settle */
+  --ease-in-out:        cubic-bezier(.4,0,.2,1);
+  --dur-fast:           .14s;
+  --dur:                .19s;
+  --dur-doherty:        .22s;
+  --dur-slow:           .32s;
 }
 
 /* ─── Reset & Base ─────────────────────────────────────────────────── */
@@ -153,13 +170,51 @@ p { text-wrap: pretty; }
 @keyframes logo-float  { 50% { transform: translateY(-6px) } }
 @keyframes completion-pop   { from { opacity:0; transform: scale(.5) } to { opacity:1; transform:scale(1) } }
 @keyframes check-draw       { from { opacity:0; transform: scale(.3) rotate(-30deg) } to { opacity:1; transform:none } }
-@keyframes screen-enter     { from { opacity:0; transform: translateY(12px) } to { opacity:1; transform:none } }
-/* UPGRADE: new GPU-only keyframes */
+@keyframes screen-enter     { from { opacity:0; transform: translateY(9px); clip-path: inset(0 0 10% 0); } to { opacity:1; transform:none; clip-path: inset(0 0 0 0); } }
+/* UPGRADE: GPU + mask-reveal & soul-pulse keyframes */
 @keyframes shimmer-sweep    { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
 @keyframes mark-pop         { from { transform: scale(.6) } 60% { transform: scale(1.12) } to { transform: scale(1) } }
-@keyframes dialog-in        { from { opacity:0; transform: translateY(10px) scale(.97) } to { opacity:1; transform:none } }
-@keyframes backdrop-in      { from { opacity:0 } to { opacity:1 } }
-@keyframes fade-in          { from { opacity:0 } to { opacity:1 } }
+@keyframes dialog-in        {
+  from { opacity: 0; transform: translateY(12px) scale(.982); clip-path: inset(0 0 5% 0 round var(--modal-radius-shell)); }
+  to   { opacity: 1; transform: none; clip-path: inset(0 0 0 0 round var(--modal-radius-shell)); }
+}
+@keyframes backdrop-in      { from { opacity: 0 } to { opacity: 1 } }
+@keyframes fade-in          { from { opacity: 0 } to { opacity: 1 } }
+@keyframes mask-reveal-up   {
+  from { opacity: 0; transform: translateY(8px); clip-path: inset(0 0 16% 0 round 8px); }
+  to   { opacity: 1; transform: none; clip-path: inset(0 0 0 0 round 8px); }
+}
+@keyframes soul-ring-emit   {
+  0%   { opacity: .62; transform: scale(.88); }
+  100% { opacity: 0; transform: scale(1.75); }
+}
+@keyframes confirm-detent   {
+  0%   { transform: scale(1); }
+  32%  { transform: scale(.965); }
+  72%  { transform: scale(1.022); }
+  100% { transform: scale(1); }
+}
+@keyframes focus-stage-halo {
+  0%   { box-shadow: 0 0 0 0 rgba(229, 75, 43, .45), 0 0 0 2px #fff; }
+  45%  { box-shadow: 0 0 0 7px rgba(229, 75, 43, .16), 0 0 0 2px var(--red); }
+  100% { box-shadow: 0 0 0 3px rgba(229, 75, 43, .12), 0 0 0 1.5px var(--red); }
+}
+@keyframes doherty-sweep    {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+@keyframes skeleton-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes toast-in         {
+  from { opacity: 0; transform: translate(-50%, 14px) scale(.96); clip-path: inset(0 0 22% 0 round 10px); }
+  to   { opacity: 1; transform: translate(-50%, 0) scale(1); clip-path: inset(0 0 0 0 round 10px); }
+}
+@keyframes toast-out        {
+  from { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  to   { opacity: 0; transform: translate(-50%, 8px) scale(.97); }
+}
 
 /* ─── Splash Screen ────────────────────────────────────────────────── */
 #splash {
@@ -169,8 +224,7 @@ p { text-wrap: pretty; }
     linear-gradient(160deg, #fff 0%, #fdf5f2 60%, #faeae4 100%);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 22px; z-index: 9;
-  /* UPGRADE: finishes before script.js removes the node at 600ms (was .7s → visible pop) */
-  transition: opacity .55s var(--ease-in-out);
+  transition: opacity .28s var(--ease-out);
   padding: 28px;
   text-align: center;
 }
@@ -255,16 +309,16 @@ p { text-wrap: pretty; }
 .wrap.adm { width: 100%; max-width: 1300px; min-width: 0; }
 
 .wrap.screen-enter { animation: none; }
-.wrap.screen-enter > :not(.top) { animation: screen-enter .36s var(--ease-out) both; }
-/* UPGRADE: gentle stagger for survey options (CSS-only, capped so long lists stay fast) */
-.wrap.screen-enter > :nth-child(3)  { animation-delay: 22ms; }
-.wrap.screen-enter > :nth-child(4)  { animation-delay: 44ms; }
-.wrap.screen-enter > :nth-child(5)  { animation-delay: 66ms; }
-.wrap.screen-enter > :nth-child(6)  { animation-delay: 88ms; }
-.wrap.screen-enter > :nth-child(7)  { animation-delay: 110ms; }
-.wrap.screen-enter > :nth-child(8)  { animation-delay: 132ms; }
-.wrap.screen-enter > :nth-child(9)  { animation-delay: 154ms; }
-.wrap.screen-enter > :nth-child(n+10) { animation-delay: 176ms; }
+.wrap.screen-enter > :not(.top) { animation: screen-enter .24s var(--ease-out) both; }
+/* UPGRADE: gentle stagger for survey options (CSS-only, capped inside Doherty threshold) */
+.wrap.screen-enter > :nth-child(3)  { animation-delay: 16ms; }
+.wrap.screen-enter > :nth-child(4)  { animation-delay: 32ms; }
+.wrap.screen-enter > :nth-child(5)  { animation-delay: 48ms; }
+.wrap.screen-enter > :nth-child(6)  { animation-delay: 64ms; }
+.wrap.screen-enter > :nth-child(7)  { animation-delay: 80ms; }
+.wrap.screen-enter > :nth-child(8)  { animation-delay: 96ms; }
+.wrap.screen-enter > :nth-child(9)  { animation-delay: 112ms; }
+.wrap.screen-enter > :nth-child(n+10) { animation-delay: 128ms; }
 
 /* ─── Sticky Top Header ─────────────────────────────────────────────── */
 .top {
@@ -1421,76 +1475,150 @@ textarea { min-height: 150px; resize: vertical; }
 .report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .report-actions .btn,.report-actions .adm-btn { justify-content: center; }
 
+/* ─── Architectural Dialogs (Approval / Delete / Action) ─────────────── */
 .account-approval-dialog {
   position: fixed; inset: 0; margin: auto;
-  width: min(92vw, 440px); max-height: min(90vh, 600px);
-  overflow-y: auto; box-sizing: border-box; padding: 32px;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  color: var(--ink); text-align: center;
-  box-shadow: 0 30px 80px -15px rgba(23, 38, 60, 0.22), var(--glass-highlight);
+  width: min(92vw, 452px); max-height: min(90vh, 620px);
+  overflow-y: auto; box-sizing: border-box; padding: 28px 28px 24px;
+  border: 1px solid var(--modal-hairline);
+  border-radius: var(--modal-radius-shell);
+  background: #FFFFFF;
+  color: var(--ink); text-align: left;
+  box-shadow: var(--modal-shadow-elevated);
+}
+.account-approval-dialog::before {
+  content: '';
+  position: absolute; inset: 0 0 auto 0; height: 3px;
+  background: linear-gradient(90deg, var(--navy) 0%, var(--red) 100%);
 }
 .feedback-delete-dialog {
   position: fixed; inset: 0; margin: auto;
-  width: min(92vw, 440px); max-height: min(90vh, 600px);
-  overflow-y: auto; box-sizing: border-box; padding: 32px;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  color: var(--ink); text-align: center;
-  box-shadow: 0 30px 80px -15px rgba(23, 38, 60, 0.22), var(--glass-highlight);
+  width: min(92vw, 468px); max-height: min(90vh, 660px);
+  overflow: hidden; box-sizing: border-box; padding: 26px 26px 22px;
+  border: 1px solid var(--modal-hairline);
+  border-radius: var(--modal-radius-shell);
+  background: #FFFFFF;
+  color: var(--ink); text-align: left;
+  box-shadow: var(--modal-shadow-elevated);
+}
+.feedback-delete-dialog::before {
+  content: '';
+  position: absolute; inset: 0 0 auto 0; height: 3px;
+  background: linear-gradient(90deg, #b91c1c, var(--red));
 }
 .account-approval-dialog::backdrop,
 .feedback-delete-dialog::backdrop {
-  background: rgba(23, 38, 60, 0.28);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: radial-gradient(circle at 50% 38%, rgba(15, 26, 42, 0.34), rgba(15, 26, 42, 0.58));
+  backdrop-filter: blur(10px) saturate(110%);
+  -webkit-backdrop-filter: blur(10px) saturate(110%);
 }
 .account-approval-dialog h2,
-.feedback-delete-dialog h2 { margin: 8px 0 12px; color: var(--navy); }
+.feedback-delete-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--navy);
+}
 .account-approval-dialog .intro-copy,
-.feedback-delete-dialog .intro-copy { margin-bottom: 20px; }
-.approval-dialog-mark { display: grid; place-items: center; width: 58px; height: 58px; margin: 0 auto 14px; border-radius: 50%; background: var(--red-tint); color: var(--red); font-size: 30px; box-shadow: 0 0 0 8px rgba(229,75,43,.06); }
+.feedback-delete-dialog .intro-copy {
+  margin-bottom: 20px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.approval-dialog-mark {
+  position: relative;
+  display: inline-grid; place-items: center;
+  width: 44px; height: 44px;
+  margin: 0 0 14px;
+  border-radius: var(--modal-radius-panel);
+  background: linear-gradient(145deg, #fff5f3 0%, #fee2e2 100%);
+  color: var(--red-deep);
+  font-size: 22px;
+  border: 1px solid rgba(229, 75, 43, 0.18);
+  box-shadow: 0 2px 8px -2px rgba(229, 75, 43, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.approval-dialog-mark::after {
+  content: '';
+  position: absolute; inset: -1px;
+  border-radius: inherit;
+  border: 2px solid currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+dialog[open] .approval-dialog-mark::after {
+  animation: soul-ring-emit .68s var(--ease-out) .06s 1;
+}
 .account-approval-dialog form { margin: 0; }
-.feedback-delete-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.feedback-delete-actions {
+  display: flex; justify-content: flex-end; align-items: center;
+  gap: 8px; flex-wrap: wrap;
+  margin: 22px -26px -22px;
+  padding: 14px 26px;
+  background: var(--modal-surface-chrome);
+  border-top: 1px solid var(--modal-hairline-soft);
+}
+.feedback-delete-actions .adm-btn {
+  border-radius: var(--modal-radius-control);
+  min-height: 38px;
+  padding: 8px 16px;
+}
 .feedback-delete-actions .adm-btn.danger { color: #fff; border-color: var(--red-deep); background: var(--red-deep); }
 @media (hover: hover) {
   .feedback-delete-actions .adm-btn.danger:hover { color: #fff; background: #a32617; border-color: #a32617; }
 }
-/* UPGRADE: dialogs ease in instead of popping */
+/* Architectural dialog enter (Doherty-compliant 220ms) */
 .account-approval-dialog[open],
-.feedback-delete-dialog[open] { animation: dialog-in .3s var(--ease-out); }
+.feedback-delete-dialog[open] { animation: dialog-in var(--dur-doherty) var(--ease-out) both; }
 .account-approval-dialog[open]::backdrop,
-.feedback-delete-dialog[open]::backdrop { animation: backdrop-in .3s ease-out; }
+.feedback-delete-dialog[open]::backdrop { animation: backdrop-in .2s var(--ease-out) both; }
 
-/* ─── Themed Action Dialog (add / deactivate / restore / delete) ───── */
+/* ─── Themed Action Dialog (add / deactivate / restore / delete / SMS) ── */
 .action-dialog { padding: 0; overflow: hidden; }
-.action-dialog form { margin: 0; padding: 32px; position: relative; }
-.action-dialog form::before {
-  content: ''; position: absolute; inset: 0 0 auto 0; height: 4px;
-  background: linear-gradient(90deg, var(--red), #f59e0b);
+.action-dialog::before { display: none; }
+.action-dialog form {
+  margin: 0; padding: 24px 26px 22px; position: relative;
+  display: flex; flex-direction: column;
+  max-height: min(90vh, 660px);
 }
-.action-dialog-mark { transition: transform .3s var(--ease-out); }
-.action-dialog[open] .action-dialog-mark { animation: action-mark-pop .45s cubic-bezier(0.34, 1.56, 0.64, 1); }
-@keyframes action-mark-pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
-.action-dialog.tone-danger form::before { background: linear-gradient(90deg, #b91c1c, var(--red)); }
-.action-dialog.tone-warning .action-dialog-mark { background: #fef3c7; color: #b45309; box-shadow: 0 0 0 8px rgba(245,158,11,.10); }
-.action-dialog.tone-warning form::before { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
-.action-dialog.tone-success .action-dialog-mark { background: #dcfce7; color: #15803d; box-shadow: 0 0 0 8px rgba(21,128,61,.08); }
-.action-dialog.tone-success form::before { background: linear-gradient(90deg, #10b981, #34d399); }
-.action-dialog.tone-danger .action-dialog-mark { background: #fee2e2; color: #b91c1c; box-shadow: 0 0 0 8px rgba(185,28,28,.08); }
-.action-dialog-field { display: flex; flex-direction: column; gap: 6px; text-align: left; margin: -4px 0 20px; }
+.action-dialog form::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 3px;
+  background: linear-gradient(90deg, var(--navy), var(--red));
+}
+.action-dialog-mark { transition: transform var(--dur) var(--ease-spring-snappy); }
+.action-dialog[open] .action-dialog-mark { animation: action-mark-pop .28s var(--ease-spring-snappy) both; }
+@keyframes action-mark-pop { from { transform: scale(.82); opacity: 0; } to { transform: none; opacity: 1; } }
+.action-dialog.tone-danger form::before { background: linear-gradient(90deg, #991b1b, #e54b2b); }
+.action-dialog.tone-warning .action-dialog-mark {
+  background: linear-gradient(145deg, #fffbeb 0%, #fef3c7 100%);
+  color: #b45309; border-color: rgba(217, 119, 6, 0.24);
+  box-shadow: 0 2px 8px -2px rgba(217, 119, 6, 0.18), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.action-dialog.tone-warning form::before { background: linear-gradient(90deg, #d97706, #f59e0b); }
+.action-dialog.tone-success .action-dialog-mark {
+  background: linear-gradient(145deg, #ecfdf5 0%, #dcfce7 100%);
+  color: #15803d; border-color: rgba(21, 128, 61, 0.22);
+  box-shadow: 0 2px 8px -2px rgba(21, 128, 61, 0.18), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.action-dialog.tone-success form::before { background: linear-gradient(90deg, #0f766e, #10b981); }
+.action-dialog.tone-danger .action-dialog-mark {
+  background: linear-gradient(145deg, #fff5f5 0%, #fee2e2 100%);
+  color: #b91c1c; border-color: rgba(185, 28, 28, 0.22);
+  box-shadow: 0 2px 8px -2px rgba(185, 28, 28, 0.18), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.action-dialog-field { display: flex; flex-direction: column; gap: 6px; text-align: left; margin: -2px 0 16px; }
 .action-dialog-field[hidden] { display: none; }
-.action-dialog-field label { font-size: 13px; font-weight: 700; color: var(--ink-2); }
-.action-dialog-field input { width: 100%; margin: 0; }
-.action-dialog-field input:focus { border-color: var(--red); box-shadow: 0 0 0 4px rgba(229,75,43,.12); outline: none; }
+.action-dialog-field label { font-size: 13px; font-weight: 700; color: var(--navy); }
+.action-dialog-field input {
+  width: 100%; margin: 0;
+  border-radius: var(--modal-radius-control);
+  border: 1.5px solid var(--modal-hairline);
+}
+.action-dialog-field input:focus { border-color: var(--red); box-shadow: 0 0 0 3px rgba(229,75,43,.14); outline: none; }
 .action-dialog-error { min-height: 16px; font-size: 12px; font-weight: 600; color: #b91c1c; }
-.action-dialog .feedback-delete-actions .adm-btn { min-width: 120px; justify-content: center; }
+.action-dialog .feedback-delete-actions { margin-top: 18px; }
+.action-dialog .feedback-delete-actions .adm-btn { min-width: 108px; justify-content: center; }
 
 /* ─── Services Management ───────────────────────────────────────────── */
 .svc-head {
@@ -1848,7 +1976,16 @@ tr.is-updating {
 
 /* ─── Feedback Detail Dialog ────────────────────────────────────────── */
 .feedback-detail-dialog .adm-btn[hidden] { display: none !important; }
-.fbd-body { display: flex; flex-direction: column; gap: 18px; }
+.fbd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 26px 22px;
+}
 .fbd-section h4 {
   margin: 0 0 8px;
   font-size: 15px; color: var(--navy);
@@ -2069,16 +2206,24 @@ body[data-auth-page]::before {
 .adm .card { overflow-wrap: anywhere; }
 .adm .dept-table { min-width: 850px; }
 
-/* ─── Scroll reveal (UPGRADE) ───────────────────────────────────────────
+/* ─── Masked Scroll Reveal (Doherty-compliant directional mask wipe) ─────
    Classes are added only by ui-enhance.js; without JS nothing is hidden.
-   Uses the independent `translate` property so components keep their own hover `transform`. */
+   Uses independent `translate` + `clip-path` mask so components keep hover transforms. */
 .reveal-ready .reveal {
   opacity: 0;
-  translate: 0 14px;
-  transition: opacity .5s var(--ease-out), translate .5s var(--ease-out);
+  translate: 0 10px;
+  clip-path: inset(0 0 14% 0 round 12px);
+  transition:
+    opacity var(--dur-doherty) var(--ease-out),
+    translate var(--dur-doherty) var(--ease-out),
+    clip-path .26s var(--ease-out);
   transition-delay: var(--reveal-delay, 0ms);
 }
-.reveal-ready .reveal.is-visible { opacity: 1; translate: 0 0; }
+.reveal-ready .reveal.is-visible {
+  opacity: 1;
+  translate: 0 0;
+  clip-path: inset(0 0 0% 0 round 12px);
+}
 
 /* ─── Reduced motion ────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
@@ -2090,7 +2235,7 @@ body[data-auth-page]::before {
     transition-duration: .01ms !important;
     transition-delay: 0ms !important;
   }
-  .reveal-ready .reveal { opacity: 1; translate: none; }
+  .reveal-ready .reveal { opacity: 1; translate: none; clip-path: none; }
 }
 
 /* ─── Phone Survey Optimization ─ ≤ 600px ──────────────────────────── */
@@ -3023,129 +3168,152 @@ body[data-auth-page]::before {
   filter: drop-shadow(0 3px 10px rgba(229, 75, 43, 0.32));
 }
 
-/* ─── Interactive Chart Detail Modal ───────────────────────────────── */
+/* ─── Architectural Detail & Drill-Down Modals ──────────────────────── */
 .chart-detail-dialog {
   position: fixed;
   inset: 0;
-  width: min(94vw, 860px);
-  max-height: 90vh;
+  width: min(94vw, 880px);
+  max-height: min(90dvh, 860px);
   margin: auto;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--modal-hairline);
+  border-radius: var(--modal-radius-shell);
+  background: #FFFFFF;
   color: var(--ink);
-  box-shadow: 0 30px 80px -15px rgba(23, 38, 60, 0.22), var(--glass-highlight);
+  box-shadow: var(--modal-shadow-elevated);
   overflow: hidden;
 }
+.chart-detail-dialog::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--navy) 0%, var(--red) 100%);
+  z-index: 3;
+}
 .chart-detail-dialog::backdrop {
-  background: rgba(23, 38, 60, 0.28);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: radial-gradient(circle at 50% 38%, rgba(15, 26, 42, 0.34), rgba(15, 26, 42, 0.58));
+  backdrop-filter: blur(10px) saturate(110%);
+  -webkit-backdrop-filter: blur(10px) saturate(110%);
 }
 .chart-detail-dialog[open] {
-  animation: dialog-in .3s var(--ease-out);
+  animation: dialog-in var(--dur-doherty) var(--ease-out) both;
 }
 .chart-detail-dialog[open]::backdrop {
-  animation: backdrop-in .3s ease-out;
+  animation: backdrop-in .2s var(--ease-out) both;
 }
 
 .chart-dialog-inner {
   display: flex;
   flex-direction: column;
-  max-height: 90vh;
-  padding: 26px 30px;
-  overflow-y: auto;
-  gap: 18px;
+  max-height: min(90dvh, 860px);
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
 }
 .chart-dialog-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 14px;
-  border-bottom: 1px solid var(--border-2);
-  padding-bottom: 14px;
+  padding: 20px 26px 16px;
+  background: linear-gradient(180deg, #FDFCFB 0%, var(--modal-surface-chrome) 100%);
+  border-bottom: 1px solid var(--modal-hairline-soft);
+  flex-shrink: 0;
 }
 .chart-dialog-badge {
   display: inline-flex;
   align-items: center;
-  font-size: 11px;
-  font-weight: 700;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: .06em;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(229, 75, 43, 0.25);
+  letter-spacing: .08em;
+  padding: 3px 8px;
+  border-radius: var(--modal-radius-badge);
+  border: 1px solid rgba(229, 75, 43, 0.22);
   background: var(--red-tint);
-  color: var(--red);
+  color: var(--red-deep);
   margin-bottom: 6px;
 }
 .chart-dialog-title-wrap h2 {
-  margin: 0 0 4px;
-  font-size: 21px;
+  margin: 0 0 3px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
   color: var(--navy);
 }
 .chart-dialog-title-wrap .hint {
   margin: 0;
-  font-size: 13px;
+  font-size: 12.5px;
+  color: var(--ink-3);
 }
 .dialog-close-btn {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  background: #FFFFFF;
+  border: 1px solid var(--modal-hairline);
   color: var(--ink-2);
-  font-size: 22px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
+  font-size: 20px;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--modal-radius-control);
   display: grid;
   place-items: center;
   cursor: pointer;
   line-height: 1;
-  transition: all .15s ease;
+  transition: transform var(--dur-fast) var(--ease-spring-snappy), background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
   flex-shrink: 0;
 }
 .dialog-close-btn:hover {
-  background: #fee2e2;
-  color: #991b1b;
-  border-color: rgba(153, 27, 27, 0.25);
+  background: #FEF2F2;
+  color: #991B1B;
+  border-color: rgba(185, 28, 28, 0.28);
+  transform: rotate(90deg);
+}
+.dialog-close-btn:active {
+  transform: rotate(90deg) scale(.92);
 }
 
 .chart-dialog-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 10px;
+  padding: 12px 26px;
+  background: var(--modal-surface-chrome);
+  border-bottom: 1px solid var(--modal-hairline-soft);
+  flex-shrink: 0;
 }
 .chart-stat-tile {
-  background: rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  background: #FFFFFF;
+  border: 1px solid var(--modal-hairline-soft);
+  border-radius: var(--modal-radius-panel);
+  padding: 10px 13px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  box-shadow: 0 2px 8px rgba(23, 38, 60, 0.03), var(--glass-highlight);
+  gap: 2px;
+  box-shadow: 0 1px 2px rgba(15, 26, 42, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 .chart-stat-tile .cst-num {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 800;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 .chart-stat-tile .cst-lbl {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: #64748b;
   text-transform: uppercase;
-  letter-spacing: .04em;
+  letter-spacing: .05em;
 }
 
 .chart-dialog-records-wrap {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 18px 26px;
+  overflow: hidden;
 }
 .chart-dialog-records-head {
   display: flex;
@@ -3153,10 +3321,11 @@ body[data-auth-page]::before {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  flex-shrink: 0;
 }
 .chart-dialog-records-head h4 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14.5px;
   color: var(--navy);
   display: flex;
   align-items: center;
@@ -3166,28 +3335,28 @@ body[data-auth-page]::before {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 340px;
+  flex: 1 1 auto;
+  min-height: 180px;
+  max-height: 46dvh;
   overflow-y: auto;
-  padding-right: 4px;
+  overscroll-behavior: contain;
+  padding: 4px 6px 8px 0;
 }
 .chart-record-card {
-  background: rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.88);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
+  background: #FFFFFF;
+  border: 1px solid var(--modal-hairline-soft);
+  border-radius: var(--modal-radius-panel);
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  box-shadow: 0 2px 6px rgba(23, 38, 60, 0.02), var(--glass-highlight);
-  transition: all .2s ease;
+  box-shadow: 0 1px 3px rgba(15, 26, 42, 0.04);
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast), border-color var(--dur-fast);
 }
 .chart-record-card:hover {
   border-color: rgba(229, 75, 43, 0.35);
-  box-shadow: 0 6px 18px rgba(229, 75, 43, 0.10);
-  background: #ffffff;
-  transform: translateY(-1.5px);
+  box-shadow: 0 6px 18px -4px rgba(23, 38, 60, 0.10);
+  transform: translateY(-1px);
 }
 .chart-record-header {
   display: flex;
@@ -3214,10 +3383,10 @@ body[data-auth-page]::before {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: 11px;
+  font-weight: 700;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--modal-radius-badge);
   border: 1px solid transparent;
 }
 .chart-record-pill.cohort {
@@ -3236,10 +3405,10 @@ body[data-auth-page]::before {
   border-color: #cbd5e1;
 }
 .chart-record-comment {
-  background: #FFF8F6;
+  background: #FFF9F7;
   border-left: 3px solid var(--red);
   padding: 8px 12px;
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: 0 var(--modal-radius-control) var(--modal-radius-control) 0;
   font-size: 13px;
   color: var(--ink-2);
   display: flex;
@@ -3256,17 +3425,26 @@ body[data-auth-page]::before {
 .chart-record-empty {
   text-align: center;
   padding: 30px;
-  background: var(--surface-2);
-  border-radius: var(--radius-md);
+  background: var(--modal-surface-chrome);
+  border: 1px dashed var(--modal-hairline);
+  border-radius: var(--modal-radius-panel);
 }
 
 .chart-dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
-  border-top: 1px solid var(--border-2);
-  padding-top: 14px;
+  padding: 14px 26px;
+  background: var(--modal-surface-chrome);
+  border-top: 1px solid var(--modal-hairline-soft);
+  flex-shrink: 0;
+}
+.chart-dialog-actions .adm-btn {
+  border-radius: var(--modal-radius-control);
+  min-height: 38px;
+  padding: 8px 15px;
 }
 
 .chart-card-full {
@@ -4444,30 +4622,28 @@ select:focus,
   transform: rotate(180deg);
 }
 
-/* ─── Premium Form Dialogs (Update Phone & Category / Add Alert Contact) ── */
+/* ─── Architectural Form Dialogs (Update Phone / Add Alert Contact) ───── */
 .premium-form-dialog {
   width: min(560px, calc(100vw - 28px));
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  border-radius: 24px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  box-shadow: 0 28px 68px -12px rgba(23, 38, 60, 0.28), 0 0 0 1px rgba(23, 38, 60, 0.06);
+  border: 1px solid var(--modal-hairline);
+  border-radius: var(--modal-radius-shell);
+  background: #FFFFFF;
+  box-shadow: var(--modal-shadow-elevated);
   color: var(--ink);
   overflow: hidden;
 }
 
 .premium-form-dialog[open] {
-  animation: completion-pop 0.28s var(--ease-smooth) both;
+  animation: dialog-in var(--dur-doherty) var(--ease-out) both;
 }
 
 .pm-modal-overlay-fallback {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.52);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: radial-gradient(circle at 50% 38%, rgba(15, 26, 42, 0.34), rgba(15, 26, 42, 0.58));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4479,9 +4655,9 @@ select:focus,
   width: 100%;
   max-width: 560px;
   background: #ffffff;
-  border-radius: 24px;
-  border: 1px solid var(--border);
-  box-shadow: 0 28px 68px -12px rgba(23, 38, 60, 0.26);
+  border-radius: var(--modal-radius-shell);
+  border: 1px solid var(--modal-hairline);
+  box-shadow: var(--modal-shadow-elevated);
   overflow: hidden;
 }
 
@@ -4490,64 +4666,67 @@ select:focus,
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
-  padding: 22px 26px 18px;
-  background: linear-gradient(135deg, #fff8f6 0%, #ffffff 65%, #f8fafc 100%);
-  border-bottom: 1px solid rgba(23, 38, 60, 0.08);
+  padding: 20px 24px 16px;
+  background: linear-gradient(180deg, #FDFCFB 0%, var(--modal-surface-chrome) 100%);
+  border-bottom: 1px solid var(--modal-hairline-soft);
 }
 
 .pm-modal-header-main {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 13px;
 }
 
 .pm-modal-badge-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #fff0ed 0%, #ffe0d8 100%);
-  color: var(--red);
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--modal-radius-panel);
+  background: linear-gradient(145deg, #fff5f3 0%, #ffe4dc 100%);
+  color: var(--red-deep);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 23px;
+  font-size: 21px;
   flex-shrink: 0;
-  box-shadow: 0 6px 16px -4px rgba(229, 75, 43, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(229, 75, 43, 0.18);
+  box-shadow: 0 2px 8px -2px rgba(229, 75, 43, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
 .pm-modal-eyebrow {
   display: inline-block;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--red);
+  color: var(--red-deep);
   margin: 0 0 3px;
 }
 
 .pm-modal-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 18.5px;
   font-weight: 800;
   color: var(--navy);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .pm-modal-subtitle {
   margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--muted);
+  font-size: 12.5px;
+  color: var(--ink-3);
   line-height: 1.45;
 }
 
 .pm-modal-body {
-  padding: 22px 26px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  max-height: min(72vh, 620px);
+  gap: 16px;
+  max-height: min(68dvh, 580px);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .pm-field {
@@ -4560,18 +4739,19 @@ select:focus,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--navy);
 }
 
 .pm-label-tag {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--modal-radius-badge);
   background: #f1f5f9;
   color: #475569;
+  border: 1px solid rgba(23, 38, 60, 0.08);
 }
 
 .pm-input-wrap {
@@ -4583,10 +4763,10 @@ select:focus,
 .pm-input-icon {
   position: absolute;
   left: 13px;
-  font-size: 18px;
+  font-size: 17px;
   color: #64748b;
   pointer-events: none;
-  transition: color var(--dur);
+  transition: color var(--dur-fast);
 }
 
 .pm-input-wrap:focus-within .pm-input-icon {
@@ -4596,21 +4776,21 @@ select:focus,
 .pm-input {
   width: 100%;
   box-sizing: border-box;
-  padding: 12px 14px 12px 40px !important;
+  padding: 11px 13px 11px 38px !important;
   margin-top: 0 !important;
-  border: 1.5px solid var(--border-strong) !important;
-  border-radius: var(--radius-md) !important;
+  border: 1.5px solid var(--modal-hairline) !important;
+  border-radius: var(--modal-radius-control) !important;
   font-size: 14px !important;
   font-weight: 600;
   color: var(--navy);
   background: #ffffff;
-  transition: border-color var(--dur), box-shadow var(--dur);
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
 
 .pm-input:focus {
   outline: none;
   border-color: var(--red) !important;
-  box-shadow: var(--focus-ring) !important;
+  box-shadow: 0 0 0 3px rgba(229, 75, 43, 0.14) !important;
 }
 
 .pm-hint {
@@ -4798,31 +4978,40 @@ select:focus,
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 16px 26px;
-  background: #f8fafc;
-  border-top: 1px solid rgba(23, 38, 60, 0.08);
+  gap: 8px;
+  padding: 14px 24px;
+  background: var(--modal-surface-chrome);
+  border-top: 1px solid var(--modal-hairline-soft);
+}
+.pm-modal-footer .adm-btn {
+  border-radius: var(--modal-radius-control);
+  min-height: 38px;
+  padding: 8px 16px;
 }
 
 /* ─── Action Dialog Badges & Rich Summary Details ───────────────────────── */
 .action-dialog-badge {
-  display: inline-block;
-  margin: 0 auto 10px;
+  display: inline-flex;
+  align-self: flex-start;
+  margin: 0 0 8px;
 }
 
 .action-dialog-details {
-  margin: 14px 0 6px;
+  margin: 8px 0 4px;
   text-align: left;
+  max-height: min(44dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .action-summary-card {
-  background: #f8fafc;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 14px 16px;
+  background: var(--modal-surface-chrome);
+  border: 1px solid var(--modal-hairline-soft);
+  border-radius: var(--modal-radius-panel);
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .action-summary-row {
@@ -6103,7 +6292,371 @@ select:focus,
   .followup-optin { margin-top: 24px; padding: 22px 14px 14px; }
   .fbd-followup-section { padding: 14px; }
   .fu-assignee-row { flex-direction: column; align-items: stretch; }
+  .chart-dialog-header,
+  .chart-dialog-stats,
+  .fbd-body,
+  .chart-dialog-records-wrap,
+  .chart-dialog-actions,
+  .pm-modal-header,
+  .pm-modal-body,
+  .pm-modal-footer { padding-left: 16px; padding-right: 16px; }
 }
+
+/* ==========================================================================
+   Tactile Soul Engine: Focus Staging, Scroll Masks, Rubber-Band, Soul Pulse
+   & Doherty Threshold (< 400ms) Polish
+   ========================================================================== */
+
+/* 1. Modal Focus Staging — background recedes subtly to stage the modal */
+#app,
+.auth-card {
+  transition: transform var(--dur-doherty) var(--ease-out), filter var(--dur-doherty) var(--ease-out);
+  transform-origin: center top;
+}
+
+html[data-modal-open="true"] #app,
+html[data-modal-open="true"] .auth-card {
+  transform: scale(0.986);
+  filter: blur(1.5px) saturate(0.92);
+}
+
+/* Choreographed micro-stagger inside open modals (all complete < 240ms) */
+dialog.is-staged .chart-dialog-header,
+dialog.is-staged .pm-modal-header,
+dialog.is-staged .approval-dialog-mark {
+  animation: mask-reveal-up .2s var(--ease-out) both;
+}
+
+dialog.is-staged .chart-dialog-stats,
+dialog.is-staged .pm-modal-body > *,
+dialog.is-staged .fbd-section {
+  animation: mask-reveal-up .22s var(--ease-out) both;
+}
+
+dialog.is-staged .chart-dialog-stats { animation-delay: 28ms; }
+dialog.is-staged .fbd-section:nth-child(1),
+dialog.is-staged .pm-modal-body > :nth-child(1) { animation-delay: 36ms; }
+dialog.is-staged .fbd-section:nth-child(2),
+dialog.is-staged .pm-modal-body > :nth-child(2) { animation-delay: 64ms; }
+dialog.is-staged .fbd-section:nth-child(3),
+dialog.is-staged .pm-modal-body > :nth-child(3) { animation-delay: 92ms; }
+dialog.is-staged .fbd-section:nth-child(n+4),
+dialog.is-staged .pm-modal-body > :nth-child(n+4) { animation-delay: 118ms; }
+
+dialog.is-staged .chart-dialog-actions,
+dialog.is-staged .pm-modal-footer,
+dialog.is-staged .feedback-delete-actions {
+  animation: fade-in .18s var(--ease-out) 60ms both;
+}
+
+/* Staged initial focus spotlight & return-focus cue */
+.ui-focus-staged {
+  animation: focus-stage-halo .48s var(--ease-out) 1;
+}
+
+.ui-focus-return {
+  animation: focus-stage-halo .42s var(--ease-out) 1;
+}
+
+.modal-kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.modal-kbd-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: #FFFFFF;
+  border: 1px solid var(--modal-hairline);
+  box-shadow: 0 1px 0 rgba(23, 38, 60, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+@media (max-width: 560px) {
+  .modal-kbd-hint { display: none; }
+}
+
+/* 2. Dynamic Scroll-Edge Feather Masks (revealed through feathered masks) */
+[data-scroll-mask="bottom"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 26px), transparent 100%);
+}
+
+[data-scroll-mask="top"] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 26px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 26px, #000 100%);
+}
+
+[data-scroll-mask="both"] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
+
+[data-scroll-mask-x="right"] {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+}
+
+[data-scroll-mask-x="left"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 100%);
+}
+
+[data-scroll-mask-x="both"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 calc(100% - 24px), transparent 100%);
+}
+
+/* 3. Rubber-Band Overscroll Physics Helpers */
+[data-rb-bound="1"] {
+  overscroll-behavior: contain;
+}
+
+.rb-spring-back {
+  transition: transform 340ms var(--ease-rubber) !important;
+  will-change: transform;
+}
+
+.rb-active {
+  will-change: transform;
+}
+
+/* 4. Soul Pulse Confirmations & Tactile Press Physics */
+.btn,
+.adm-btn,
+.opt,
+.tab,
+.filter-pill,
+.date-pill,
+.followup-submit,
+.review-cta {
+  position: relative;
+  overflow: hidden;
+  transition-timing-function: var(--ease-out);
+}
+
+.btn:active:not(:disabled),
+.adm-btn:active:not(:disabled),
+.followup-submit:active:not(:disabled),
+.filter-pill:active:not(:disabled),
+.date-pill:active:not(:disabled) {
+  transform: scale(0.972);
+}
+
+/* Pointer-origin subtle bloom on press */
+.ui-touch-bloom {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(229, 75, 43, 0.14) 55%, transparent 72%);
+  transform: translate(-50%, -50%) scale(0);
+  opacity: 0.9;
+  animation: ui-bloom-expand 340ms var(--ease-out) forwards;
+}
+
+@keyframes ui-bloom-expand {
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+/* Confirmation Detent & Expanding Soul Halo Ring */
+.ui-confirm-detent {
+  animation: confirm-detent 280ms var(--ease-spring-snappy) 1;
+}
+
+.ui-soul-ring {
+  position: fixed;
+  pointer-events: none;
+  z-index: 2147483640;
+  border-radius: 12px;
+  border: 2px solid var(--soul-color, #10b981);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55) inset, 0 0 20px -2px var(--soul-glow, rgba(16, 185, 129, 0.35));
+  animation: ui-soul-wave 520ms var(--ease-out) forwards;
+}
+
+@keyframes ui-soul-wave {
+  0%   { opacity: 0.78; transform: scale(0.98); }
+  100% { opacity: 0; transform: scale(1.16); }
+}
+
+.ui-soul-highlight {
+  animation: ui-card-pulse 720ms var(--ease-out) 1;
+}
+
+@keyframes ui-card-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.42), var(--shadow-sm); }
+  40%  { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.16), var(--shadow-md); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0), var(--shadow-xs); }
+}
+
+/* Floating Tactile Confirmation Pill (Soul Toast) */
+.dmc-soul-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom, 22px));
+  transform: translate(-50%, 0);
+  z-index: 2147483641;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 420px);
+  padding: 10px 16px 10px 12px;
+  border-radius: 11px;
+  background: var(--navy-deep);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 36px -8px rgba(15, 26, 42, 0.45), 0 2px 6px rgba(15, 26, 42, 0.2);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  animation: toast-in 240ms var(--ease-spring-snappy) both;
+}
+
+.dmc-soul-toast.is-leaving {
+  animation: toast-out 180ms var(--ease-out) forwards;
+}
+
+.dmc-soul-toast-mark {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.dmc-soul-toast.tone-danger .dmc-soul-toast-mark {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.dmc-soul-toast.tone-info .dmc-soul-toast-mark {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+.dmc-soul-toast-mark::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid currentColor;
+  animation: soul-ring-emit 560ms var(--ease-out) 1;
+}
+
+/* 5. Doherty Threshold Activity Rail (< 400ms continuity) */
+.dmc-doherty-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 2147483645;
+  pointer-events: none;
+  opacity: 0;
+  background: rgba(23, 38, 60, 0.06);
+  transition: opacity 160ms var(--ease-out);
+  overflow: hidden;
+}
+
+.dmc-doherty-bar.is-active {
+  opacity: 1;
+}
+
+.dmc-doherty-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36%;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(90deg, var(--red-deep), var(--red), #f59e0b);
+  box-shadow: 0 0 10px rgba(229, 75, 43, 0.45);
+  animation: doherty-sweep 1.05s var(--ease-in-out) infinite;
+}
+
+.dmc-doherty-bar.is-done .dmc-doherty-bar-fill {
+  animation: none;
+  width: 100%;
+  transition: width 140ms var(--ease-out);
+}
+
+/* 6. Masked Skeleton Shimmer Loaders (eliminates perceived freeze) */
+.dmc-skeleton-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 0;
+}
+
+.dmc-skeleton-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.dmc-skel-card {
+  padding: 18px 20px;
+  border-radius: var(--modal-radius-shell);
+  border: 1px solid var(--modal-hairline-soft);
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dmc-skel-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.15s ease-in-out infinite;
+}
+
+.dmc-skel-line.lg { height: 22px; width: 52%; }
+.dmc-skel-line.md { height: 13px; width: 78%; }
+.dmc-skel-line.sm { height: 10px; width: 40%; }
+
+/* Masked reveal for AI brief, AI analysis, and completion cards */
+.fu-brief-card,
+.fu-analysis-card,
+.fu-sent-banner,
+.followup-optin,
+.review-invite {
+  animation: mask-reveal-up .26s var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-modal-open="true"] #app,
+  html[data-modal-open="true"] .auth-card {
+    transform: none;
+    filter: none;
+  }
+  .ui-touch-bloom,
+  .ui-soul-ring,
+  .dmc-doherty-bar-fill,
+  .dmc-skel-line {
+    animation: none !important;
+  }
+}
+
 
 
 

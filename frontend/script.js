@@ -54,6 +54,7 @@ let activeDetailDisplayNum = null;
 let feedbackFollowUpFilter = 'all'; // 'all', 'with_phone', 'pending', 'discussed', 'sent'
 let followUpBusy = false;
 const g = (a) => a[IX[S.lang]] || a[0];
+const uiCraft = () => (typeof window !== 'undefined' && window.dmcUI) || null;
 const API_ORIGIN = typeof window === 'undefined'
   ? ''
   : String(window.DMC_API_ORIGIN || '').replace(/\/+$/, '');
@@ -95,56 +96,62 @@ async function apiRequest(path, method = 'GET', body, options = {}) {
   const canColdStartRetry = Boolean(options.coldStartRetry) && typeof window !== 'undefined';
   const retryDelays = Array.isArray(options.retryDelays) ? options.retryDelays : COLD_START_DELAYS_MS;
   const maxAttempts = canColdStartRetry ? retryDelays.length + 1 : 1;
+  const trackActivity = !options.background;
+  if (trackActivity) uiCraft()?.beginActivity();
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    let response;
-    try {
-      response = await fetch(`${API_ORIGIN}${path}`, {
-        method,
-        credentials: 'include',
-        headers: Object.keys(headers).length > 0 ? headers : undefined,
-        body: body ? JSON.stringify(body) : undefined
-      });
-    } catch (networkError) {
-      if (isAppOffline()) {
-        handleNetworkOffline();
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      let response;
+      try {
+        response = await fetch(`${API_ORIGIN}${path}`, {
+          method,
+          credentials: 'include',
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
+          body: body ? JSON.stringify(body) : undefined
+        });
+      } catch (networkError) {
+        if (isAppOffline()) {
+          handleNetworkOffline();
+          throw networkError;
+        }
+        if (attempt < maxAttempts && isColdStartRetryable(networkError)) {
+          if (typeof options.onWaking === 'function') options.onWaking(attempt);
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt - 1]));
+          continue;
+        }
         throw networkError;
       }
-      if (attempt < maxAttempts && isColdStartRetryable(networkError)) {
-        if (typeof options.onWaking === 'function') options.onWaking(attempt);
-        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt - 1]));
-        continue;
+      if (networkState === 'offline') {
+        handleNetworkOnline(true);
       }
-      throw networkError;
-    }
-    if (networkState === 'offline') {
-      handleNetworkOnline(true);
-    }
-    const data = await response.json().catch(() => null);
-    if (!response.ok) {
-      const error = new Error(data?.message || data?.error || 'The server request failed.');
-      error.status = response.status;
-      error.code = data?.error || '';
-      error.details = data;
-      if (attempt < maxAttempts && isColdStartRetryable(error)) {
-        if (typeof options.onWaking === 'function') options.onWaking(attempt);
-        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt - 1]));
-        continue;
-      }
-      if (response.status === 401) {
-        const isExpired = data?.error === 'session_expired_inactivity';
-        if (typeof window !== 'undefined' && window.DMC_SESSION_SYNC) {
-          window.DMC_SESSION_SYNC.broadcast(isExpired ? 'SESSION_EXPIRED' : 'SESSION_LOGOUT', { reason: isExpired ? 'inactivity' : 'unauthorized' });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        const error = new Error(data?.message || data?.error || 'The server request failed.');
+        error.status = response.status;
+        error.code = data?.error || '';
+        error.details = data;
+        if (attempt < maxAttempts && isColdStartRetryable(error)) {
+          if (typeof options.onWaking === 'function') options.onWaking(attempt);
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt - 1]));
+          continue;
         }
-        if (location.hash === '#admin' && isExpired) {
-          stopDashboardFeedbackRefresh();
-          adminSession = null;
-          location.assign(`login.html?reason=inactivity&next=${encodeURIComponent('index.html#admin')}`);
+        if (response.status === 401) {
+          const isExpired = data?.error === 'session_expired_inactivity';
+          if (typeof window !== 'undefined' && window.DMC_SESSION_SYNC) {
+            window.DMC_SESSION_SYNC.broadcast(isExpired ? 'SESSION_EXPIRED' : 'SESSION_LOGOUT', { reason: isExpired ? 'inactivity' : 'unauthorized' });
+          }
+          if (location.hash === '#admin' && isExpired) {
+            stopDashboardFeedbackRefresh();
+            adminSession = null;
+            location.assign(`login.html?reason=inactivity&next=${encodeURIComponent('index.html#admin')}`);
+          }
         }
+        throw error;
       }
-      throw error;
+      return data;
     }
-    return data;
+  } finally {
+    if (trackActivity) uiCraft()?.endActivity();
   }
 }
 const U = {
@@ -1032,7 +1039,9 @@ async function submitPatientFollowUpPhone(event) {
       maskedPhone: res?.maskedPhone || ''
     };
     updateStoredFollowUp(updated);
+    uiCraft()?.pulseConfirm(submitBtn, { tone: 'success', haptic: true });
     renderComplete(false, updated);
+    uiCraft()?.highlightUpdated('#followup-optin');
   } catch (err) {
     if (errorEl) {
       errorEl.textContent = err?.code === 'invalid_phone' || err?.details?.error === 'invalid_phone'
@@ -1064,7 +1073,7 @@ function hideSplash(callback) {
   splash.classList.add('off');
   setTimeout(() => {
     splash.remove();
-  }, 600);
+  }, 300);
 }
 
 function renderSubmitting(progress, message) {
@@ -1168,15 +1177,20 @@ function ans(s, k) {
   if (answerTimer !== null) return;
   S.a[s] = k;
   saveSurveyProgress();
+  let chosenOption = null;
   document.querySelectorAll(`.opt[data-question="${s}"]`).forEach((option) => {
     const selected = Number(option.dataset.option) === k;
     option.classList.toggle('on', selected);
     option.setAttribute('aria-pressed', String(selected));
+    if (selected) chosenOption = option;
   });
+  if (chosenOption) {
+    uiCraft()?.pulseConfirm(chosenOption, { tone: 'brand', haptic: true });
+  }
   answerTimer = setTimeout(() => {
     answerTimer = null;
     nxt();
-  }, 240);
+  }, 180);
 }
 
 function tog(s, k) {
@@ -1246,8 +1260,14 @@ async function submit() {
       : null;
     storeCompletion(Date.now(), showReview, followUpInfo);
     renderSubmitting(100, g(U.completionTitle));
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 900 - (Date.now() - startedAt))));
+    // Doherty Threshold: stay snappy (< 250ms confirmation beat in browsers, instant in headless tests)
+    const minConfirmMs = typeof requestAnimationFrame === 'function' ? 220 : 0;
+    const remainingMs = Math.max(0, minConfirmMs - (Date.now() - startedAt));
+    if (remainingMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, remainingMs));
+    }
     renderComplete(showReview, followUpInfo);
+    uiCraft()?.pulseConfirm('.completion-orbit', { tone: 'success', haptic: true });
   } catch (error) {
     console.error('Feedback submission failed:', error);
     clearInterval(progressTimer);
@@ -2296,7 +2316,7 @@ function admin() {
     </div>
   </div>`;
   if (adminLoading) {
-    $('app').innerHTML = `<div class="wrap adm adm-loading-wrap"><div class="card adm-loading-card" role="status" aria-live="polite"><div class="brand-reveal-stage adm-loading-logo-stage" aria-hidden="true"><img src="logo.svg" alt="DMC" width="760" height="221"><video class="brand-reveal-video" src="logo-reveal.mp4" autoplay muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true" onplaying="this.parentElement.classList.add('video-playing')" onended="this.parentElement.classList.remove('video-playing');this.style.display='none';" onerror="this.parentElement.classList.remove('video-playing');this.style.display='none';"></video></div><p class="adm-loading-label">Loading secure dashboard data…</p></div></div>`;
+    $('app').innerHTML = `<div class="wrap adm adm-loading-wrap"><div class="card adm-loading-card" role="status" aria-live="polite"><div class="brand-reveal-stage adm-loading-logo-stage" aria-hidden="true"><img src="logo.svg" alt="DMC" width="760" height="221"><video class="brand-reveal-video" src="logo-reveal.mp4" autoplay muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true" onplaying="this.parentElement.classList.add('video-playing')" onended="this.parentElement.classList.remove('video-playing');this.style.display='none';" onerror="this.parentElement.classList.remove('video-playing');this.style.display='none';"></video></div><p class="adm-loading-label">Loading secure dashboard data…</p><div class="dmc-skeleton-wrap" aria-hidden="true"><div class="dmc-skeleton-kpis"><div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div><div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div><div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div></div></div></div></div>`;
     return;
   }
   if (!adminSession) {
@@ -2562,7 +2582,16 @@ function formatAuditSummary(event) {
 }
 
 function auditUI() {
-  if (auditLoading) return `<section class="card" role="status"><p>Loading the activity log…</p></section>`;
+  if (auditLoading) {
+    return `<section class="card" role="status" aria-live="polite">
+      <p class="hint" style="margin:0 0 12px">Loading the activity log…</p>
+      <div class="dmc-skeleton-wrap" aria-hidden="true">
+        <div class="dmc-skel-card"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+      </div>
+    </section>`;
+  }
   if (auditError) {
     return `<section class="card" role="alert"><p class="error">${esc(auditError)}</p><button class="adm-btn" onclick="loadAuditEvents()">Try again</button></section>`;
   }
@@ -2742,6 +2771,11 @@ async function reviewUser(userId, status) {
       }
     }
     updateUserManagementUI();
+    uiCraft()?.pulseConfirm(null, {
+      tone: status === 'approved' ? 'success' : 'danger',
+      message: status === 'approved' ? 'Account approved' : 'Account request declined'
+    });
+    uiCraft()?.highlightUpdated(`#user-row-${userId}`);
     alertContactsLoaded = false;
     loadUserManagement(true).then(() => {
       updateUserManagementUI();
@@ -2818,6 +2852,11 @@ async function setUserStatus(userId, status) {
       }
     }
     updateUserManagementUI();
+    uiCraft()?.pulseConfirm(null, {
+      tone: status === 'deactivated' ? 'danger' : 'success',
+      message: status === 'deactivated' ? 'Account deactivated' : 'Account reactivated'
+    });
+    uiCraft()?.highlightUpdated(`#user-row-${userId}`);
     alertContactsLoaded = false;
     loadUserManagement(true).then(() => {
       updateUserManagementUI();
@@ -2869,6 +2908,11 @@ async function setUserRole(userId, role, enabled) {
       if (role === 'supreme') targetUser.is_supreme_admin = enabled;
     }
     updateUserManagementUI();
+    uiCraft()?.pulseConfirm(null, {
+      tone: enabled ? 'success' : 'info',
+      message: `${role === 'supreme' ? 'Supreme Admin' : 'Admin'} role ${enabled ? 'granted' : 'removed'}`
+    });
+    uiCraft()?.highlightUpdated(`#user-row-${userId}`);
     alertContactsLoaded = false;
     loadUserManagement(true).then(() => {
       updateUserManagementUI();
@@ -2936,6 +2980,7 @@ async function confirmUserDelete() {
   try {
     await executeDeleteUser(id);
     pendingDeleteUserId = null;
+    uiCraft()?.pulseConfirm(confirmBtn, { tone: 'danger', message: 'User account deleted' });
     if (dialog && typeof dialog.close === 'function') dialog.close();
   } finally {
     if (confirmBtn) {
@@ -3100,8 +3145,10 @@ async function handleSaveUserPhone(event) {
     adminDirectory.forEach(updateTarget);
 
     const userName = editingUserPhone?.name || 'user';
+    uiCraft()?.pulseConfirm(submitBtn, { tone: 'success', message: `Phone updated for ${userName}` });
     closeUpdatePhoneModal();
     updateUserManagementUI();
+    uiCraft()?.highlightUpdated(`#user-row-${userId}`);
     alertContactsLoaded = false;
     if (typeof loadAlertContacts === 'function') {
       loadAlertContacts();
@@ -3827,6 +3874,7 @@ function syncFeedbackRecord(updatedRow, extra = {}) {
   const existingSection = $('fbd-followup-section');
   if (existingSection && activeDetailFeedbackId === mapped.id) {
     existingSection.outerHTML = renderFollowUpWorkflowSection(mapped, extra);
+    uiCraft()?.refreshScrollMasks($('feedback-detail-dialog'));
   }
   if (tab === 'feedbacks') admin();
   return mapped;
@@ -3858,6 +3906,8 @@ async function generateFollowUpBrief(feedbackId) {
       recommendedAction: res.recommendedAction
     });
     setFollowUpInlineStatus(`AI brief ready for ${form.assignedToName}.`, 'success');
+    uiCraft()?.pulseConfirm($('fu-brief-btn'), { tone: 'info', message: `AI brief ready for ${form.assignedToName}` });
+    uiCraft()?.highlightUpdated('#fu-brief-box');
   } catch (err) {
     setFollowUpInlineStatus(err?.details?.message || err?.message || 'Could not generate AI brief.', 'danger');
   } finally {
@@ -3890,6 +3940,8 @@ async function markDiscussedAndAnalyze(feedbackId) {
     if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
 
     if (res.canSendSms && (res.draftSms || updated?.followUpSmsDraft)) {
+      uiCraft()?.pulseConfirm($('fu-discuss-btn'), { tone: 'success' });
+      uiCraft()?.highlightUpdated('#fu-analysis-box');
       await promptSendPatientSms(feedbackId, {
         autoPrompted: true,
         analysis: res.analysis,
@@ -3897,8 +3949,11 @@ async function markDiscussedAndAnalyze(feedbackId) {
       });
     } else if (res.canSendSms) {
       setFollowUpInlineStatus('Marked as discussed. Enter a resolution message and run Analyze Response to draft the patient SMS.', 'success');
+      uiCraft()?.pulseConfirm($('fu-discuss-btn'), { tone: 'success', message: 'Marked as discussed' });
     } else {
       setFollowUpInlineStatus('Marked as discussed and analyzed. (This patient did not leave a phone number for SMS follow-up.)', 'success');
+      uiCraft()?.pulseConfirm($('fu-discuss-btn'), { tone: 'success', message: 'Marked as discussed & analyzed' });
+      uiCraft()?.highlightUpdated('#fu-analysis-box');
     }
   } catch (err) {
     followUpBusy = false;
@@ -3934,6 +3989,8 @@ async function analyzeFollowUpResponse(feedbackId) {
     if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
 
     if (res.canSendSms && (res.draftSms || updated?.followUpSmsDraft)) {
+      uiCraft()?.pulseConfirm($('fu-analyze-btn'), { tone: 'info' });
+      uiCraft()?.highlightUpdated('#fu-analysis-box');
       await promptSendPatientSms(feedbackId, {
         autoPrompted: true,
         analysis: res.analysis,
@@ -3941,6 +3998,8 @@ async function analyzeFollowUpResponse(feedbackId) {
       });
     } else {
       setFollowUpInlineStatus('AI response analysis complete.', 'success');
+      uiCraft()?.pulseConfirm($('fu-analyze-btn'), { tone: 'info', message: 'AI response analysis complete' });
+      uiCraft()?.highlightUpdated('#fu-analysis-box');
     }
   } catch (err) {
     followUpBusy = false;
@@ -4027,6 +4086,8 @@ async function promptSendPatientSms(feedbackId, options = {}) {
       committeeNotes: form.committeeNotes
     });
     syncFeedbackRecord(res.feedback);
+    uiCraft()?.pulseConfirm($('fu-send-btn'), { tone: 'success', message: 'Follow-up SMS dispatched' });
+    uiCraft()?.highlightUpdated('.fu-sent-banner');
     await showNoticeDialog({
       icon: 'bx-check-double',
       tone: 'success',
@@ -4095,6 +4156,7 @@ async function confirmFeedbackDelete() {
     feedbackResponses = feedbackResponses.filter((response) => response.id !== id);
     adminError = '';
     admin();
+    uiCraft()?.pulseConfirm(null, { tone: 'danger', message: 'Feedback record deleted' });
   } catch (error) {
     console.error('Could not delete feedback:', error);
     adminError = 'The feedback could not be deleted. Refresh and try again.';
@@ -4243,6 +4305,13 @@ function submitActionDialog(event) {
       return;
     }
   }
+  const confirmBtn = $('action-dialog-confirm');
+  if (confirmBtn) {
+    const tone = dialog?.classList?.contains('tone-danger') ? 'danger'
+      : dialog?.classList?.contains('tone-success') ? 'success'
+      : 'brand';
+    uiCraft()?.pulseConfirm(confirmBtn, { tone, haptic: true });
+  }
   const resolve = actionDialogResolve;
   actionDialogResolve = null;
   if (dialog?.open) dialog.close();
@@ -4278,6 +4347,11 @@ async function setDepartmentActive(id, active) {
     if (dept) dept.active = active;
     sv('dmc_c', cfg);
     updateDeptUI();
+    uiCraft()?.pulseConfirm(null, {
+      tone: active ? 'success' : 'info',
+      message: `${name} ${active ? 'restored' : 'deactivated'}`
+    });
+    uiCraft()?.highlightUpdated(`#svc-row-${id}`);
   } catch (error) {
     console.error('Could not update the service:', error);
     if (toggleBtn) {
@@ -4321,6 +4395,7 @@ async function deleteDepartment(id) {
     await apiRequest(`/api/admin/departments/${encodeURIComponent(id)}`, 'DELETE');
     cfg.depts = cfg.depts.filter((d) => d.id !== id);
     sv('dmc_c', cfg);
+    uiCraft()?.pulseConfirm(delBtn, { tone: 'danger', message: `Deleted service: ${name}` });
 
     if (row) {
       row.classList.remove('is-deleting');
@@ -4377,6 +4452,8 @@ async function add() {
       sv('dmc_c', cfg);
     }
     updateDeptUI();
+    uiCraft()?.pulseConfirm(addBtn, { tone: 'success', message: `Added service: ${n}` });
+    if (created?.id) uiCraft()?.highlightUpdated(`#svc-row-${created.id}`);
   } catch (error) {
     console.error('Could not add the service:', error);
     await showNoticeDialog({
@@ -6242,6 +6319,7 @@ async function acknowledgeAlert(alertOrFeedbackId) {
       return a;
     });
     admin();
+    uiCraft()?.pulseConfirm(null, { tone: 'success', message: 'Alert acknowledged' });
   } catch (err) {
     console.error('Failed to acknowledge alert:', err);
     await showNoticeDialog({
@@ -6469,6 +6547,13 @@ async function handleSaveAlertContact(event) {
     return;
   }
 
+  const submitBtn = typeof form.querySelector === 'function' ? form.querySelector('button[type="submit"]') : null;
+  const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = "<i class='bx bx-loader-alt bx-spin'></i> Saving…";
+  }
+
   try {
     await apiRequest('/api/admin/alert-contacts', 'POST', {
       name,
@@ -6483,6 +6568,7 @@ async function handleSaveAlertContact(event) {
       email_enabled: emailEnabled,
       opt_in: optIn
     });
+    uiCraft()?.pulseConfirm(submitBtn, { tone: 'success', message: `${name} added to alert contacts` });
     closeAddContactModal();
     await loadAlertContacts();
     await showNoticeDialog({
@@ -6502,6 +6588,10 @@ async function handleSaveAlertContact(event) {
     });
   } catch (err) {
     console.error('Failed to save alert contact:', err);
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = origBtnHtml;
+    }
     showContactError('Could not save alert contact: ' + (err.message || 'Error occurred'));
   }
 }
@@ -6521,6 +6611,7 @@ async function handleDeleteAlertContact(id, name) {
     await apiRequest('/api/admin/alert-contacts/' + encodeURIComponent(id), 'DELETE');
     alertContacts = alertContacts.filter((c) => c.id !== id);
     admin();
+    uiCraft()?.pulseConfirm(null, { tone: 'danger', message: `Removed ${name}` });
   } catch (err) {
     console.error('Failed to delete alert contact:', err);
     await showNoticeDialog({
@@ -6551,6 +6642,10 @@ async function handleToggleAlertContact(id, currentEnabled) {
     });
     contact.alert_enabled = !currentEnabled;
     admin();
+    uiCraft()?.pulseConfirm(null, {
+      tone: contact.alert_enabled ? 'success' : 'info',
+      message: `${contact.name} alerts ${contact.alert_enabled ? 'resumed' : 'paused'}`
+    });
   } catch (err) {
     console.error('Failed to toggle contact:', err);
     await showNoticeDialog({
@@ -6601,7 +6696,14 @@ async function handleTestAlertContact(id, name) {
 
 function alertContactsUI() {
   if (alertContactsLoading) {
-    return `<div class="card" style="text-align:center;padding:40px"><span class="um-pulse-dot" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--red)"></span><p class="hint" style="margin-top:12px">Loading alert contacts...</p></div>`;
+    return `<div class="card" role="status" aria-live="polite">
+      <p class="hint" style="margin:0 0 12px">Loading alert contacts…</p>
+      <div class="dmc-skeleton-kpis" aria-hidden="true">
+        <div class="dmc-skel-card"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+      </div>
+    </div>`;
   }
   if (alertContactsError) {
     return `<div class="card" role="alert"><p class="error">${esc(alertContactsError)}</p><button class="adm-btn" onclick="loadAlertContacts()">Retry</button></div>`;

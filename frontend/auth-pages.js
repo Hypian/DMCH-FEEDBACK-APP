@@ -91,15 +91,20 @@ function setLoading(isLoading, label) {
 async function runRequest(label, action, request) {
   showMessage('');
   setLoading(true, label);
+  if (typeof window !== 'undefined' && window.dmcUI) window.dmcUI.beginActivity();
   let shouldResetLoading = true;
   try {
     const outcome = await request();
     if (outcome && outcome.redirecting) {
       shouldResetLoading = false;
+      if (typeof window !== 'undefined' && window.dmcUI) {
+        window.dmcUI.pulseConfirm(submitButton, { tone: 'success', haptic: true });
+      }
     }
   } catch (error) {
     showMessage(authErrorMessage(error, action));
   } finally {
+    if (typeof window !== 'undefined' && window.dmcUI) window.dmcUI.endActivity();
     if (shouldResetLoading) {
       setLoading(false);
     }

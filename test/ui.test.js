@@ -1587,6 +1587,45 @@ test('committee detail modal renders AI brief, marks discussed, analyzes respons
   assert.doesNotMatch(script, /\balert\s*\(/);
 });
 
+test('architectural modals, mask reveals, rubber-band scrollables, focus staging, soul pulses, and Doherty threshold are wired cleanly', () => {
+  const uiEnhance = fs.readFileSync(frontendPath('ui-enhance.js'), 'utf8');
+
+  // 1. Architectural concentric modal radii (no generic 28px/24px modal bubbles)
+  assert.match(styles, /--modal-radius-shell:\s*14px;/);
+  assert.match(styles, /--modal-radius-panel:\s*10px;/);
+  assert.match(styles, /--modal-radius-control:\s*8px;/);
+  assert.match(styles, /\.chart-detail-dialog\s*\{[\s\S]*?border-radius:\s*var\(--modal-radius-shell\);/);
+  assert.match(styles, /\.premium-form-dialog\s*\{[\s\S]*?border-radius:\s*var\(--modal-radius-shell\);/);
+  assert.equal((styles.match(/\.feedback-delete-dialog\s*\{/g) || []).length, 1);
+
+  // 2. Reveal with masks (clip-path reveal + dynamic scroll-edge feather masks)
+  assert.match(styles, /\.reveal-ready \.reveal\s*\{[\s\S]*?clip-path:\s*inset\(/);
+  assert.match(styles, /\[data-scroll-mask="both"\][\s\S]*?mask-image:\s*linear-gradient/);
+  assert.match(styles, /\[data-scroll-mask-x="both"\][\s\S]*?mask-image:\s*linear-gradient/);
+
+  // 3. Modal focus staging & background recession
+  assert.match(styles, /html\[data-modal-open="true"\] #app/);
+  assert.match(styles, /dialog\.is-staged \.fbd-section/);
+  assert.match(uiEnhance, /function stageDialogOpen/);
+  assert.match(uiEnhance, /function pickStagedFocusTarget/);
+  assert.match(uiEnhance, /dialogTriggers\.get\(dialog\)/);
+
+  // 4. Rubber-band overscroll past edges on scrollables
+  assert.match(uiEnhance, /function rubberDamp\(delta, maxPull, resistance\)/);
+  assert.match(uiEnhance, /function bindRubberBand\(el\)/);
+  assert.match(styles, /\.rb-spring-back\s*\{[\s\S]*?var\(--ease-rubber\)/);
+
+  // 5. Soul pulse confirmation & Doherty threshold (< 400ms)
+  assert.match(uiEnhance, /function pulseConfirm\(target/);
+  assert.match(uiEnhance, /function beginActivity\(\)/);
+  assert.match(styles, /\.ui-soul-ring\s*\{/);
+  assert.match(styles, /\.dmc-doherty-bar\s*\{/);
+  assert.match(script, /uiCraft\(\)\?\.beginActivity\(\)/);
+  assert.match(script, /uiCraft\(\)\?\.pulseConfirm\(/);
+  assert.doesNotMatch(script, /Math\.max\(0,\s*900\s*-/);
+});
+
+
 
 
 
