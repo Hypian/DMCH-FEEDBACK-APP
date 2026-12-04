@@ -231,14 +231,14 @@ const U = {
     'Nimero ya telefoni igendanwa (si ngombwa)'
   ],
   followUpPlaceholder: [
-    'e.g. 0788 123 456 or +250 788 123 456',
-    'ex. 0788 123 456 ou +250 788 123 456',
-    'urugero: 0788 123 456 cyangwa +250 788 123 456'
+    'e.g. 0788123456',
+    'ex. 0788123456',
+    'urugero: 0788123456'
   ],
   followUpHint: [
-    'Used only to update you on this feedback. Leave blank to remain completely anonymous.',
-    'Utilisé uniquement pour vous informer suite à cet avis. Laissez vide pour rester entièrement anonyme.',
-    'Ikoreshwa gusa mu kukumenyesha ibyakozwe kuri iki kibazo. Ubishatse wayireka kugira ngo ugume mu ibanga.'
+    'Numbers only (078/079/072/073). Used solely to update you on this feedback.',
+    'Chiffres uniquement (078/079/072/073). Utilisé uniquement pour votre suivi.',
+    'Imibare gusa (078/079/072/073). Ikoreshwa gusa mu kukumenyesha ibyakozwe.'
   ],
   followUpSubmit: [
     'Save my number for SMS follow-up',
@@ -258,9 +258,9 @@ const U = {
     'Murakoze. Komite y’ibitaro nimara kuganira ku kibazo cyanyu, tuzaboherereza ubutumwa bwa SMS bubamenyesha ibyakozwe.'
   ],
   followUpInvalidPhone: [
-    'Please enter a valid mobile number (e.g. 0788 123 456 or +250788123456).',
-    'Veuillez saisir un numéro mobile valide (ex. 0788 123 456 ou +250788123456).',
-    'Nyamuneka andika nimero ya telefoni yemewe (urugero: 0788 123 456 cyangwa +250788123456).'
+    'Please enter a valid mobile number using digits only (e.g. 0788123456 or 250788123456).',
+    'Veuillez saisir un numéro mobile valide en chiffres uniquement (ex. 0788123456 ou 250788123456).',
+    'Nyamuneka andika nimero ya telefoni yemewe ukoresheje imibare gusa (urugero: 0788123456 cyangwa 250788123456).'
   ],
   followUpSaveError: [
     'Could not save your phone number right now. Please check your connection and try again.',
@@ -965,13 +965,50 @@ function dismissReviewInvite() {
   if (invite) invite.remove();
 }
 
+function handleNumericPhoneKeyDown(event) {
+  if (!event || event.ctrlKey || event.metaKey || event.altKey) return true;
+  const allowedKeys = new Set([
+    'Backspace', 'Delete', 'Tab', 'Escape', 'Enter',
+    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+    'Home', 'End'
+  ]);
+  if (allowedKeys.has(event.key)) return true;
+  if (typeof event.key === 'string' && event.key.length === 1 && !/^\d$/.test(event.key)) {
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    return false;
+  }
+  return true;
+}
+
+function handleNumericPhoneBeforeInput(event) {
+  if (!event || typeof event.data !== 'string') return true;
+  if (!/\d/.test(event.data) && typeof event.preventDefault === 'function') {
+    event.preventDefault();
+    return false;
+  }
+  return true;
+}
+
+function sanitizeNumericPhoneInput(input) {
+  if (!input || typeof input.value !== 'string') return '';
+  const digits = input.value.replace(/\D+/g, '');
+  if (input.value !== digits) {
+    const selStart = typeof input.selectionStart === 'number' ? input.selectionStart : null;
+    const beforeCursor = selStart !== null ? input.value.slice(0, selStart).replace(/\D+/g, '').length : null;
+    input.value = digits;
+    if (beforeCursor !== null && typeof input.setSelectionRange === 'function') {
+      try { input.setSelectionRange(beforeCursor, beforeCursor); } catch (_) { }
+    }
+  }
+  return digits;
+}
+
 function validatePatientPhoneInput(raw) {
-  const cleaned = String(raw || '').trim().replace(/[\s\-()]/g, '');
+  const cleaned = String(raw || '').replace(/\D+/g, '');
   if (!cleaned) return false;
   if (/^07[2389]\d{7}$/.test(cleaned)) return true;
   if (/^7[2389]\d{7}$/.test(cleaned)) return true;
   if (/^2507[2389]\d{7}$/.test(cleaned)) return true;
-  if (/^\+[1-9]\d{7,14}$/.test(cleaned)) return true;
   return false;
 }
 
@@ -994,7 +1031,7 @@ function renderFollowUpOptIn(followUpInfo) {
       <label class="followup-label" for="followup-phone-input">${esc(g(U.followUpLabel))}</label>
       <div class="followup-input-wrap">
         <i class='bx bx-phone' aria-hidden="true"></i>
-        <input type="tel" id="followup-phone-input" class="followup-input" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="${esc(g(U.followUpPlaceholder))}">
+        <input type="tel" id="followup-phone-input" class="followup-input" inputmode="numeric" pattern="[0-9]*" autocomplete="tel-national" maxlength="15" onkeydown="return handleNumericPhoneKeyDown(event)" onbeforeinput="return handleNumericPhoneBeforeInput(event)" oninput="sanitizeNumericPhoneInput(this)" placeholder="${esc(g(U.followUpPlaceholder))}">
       </div>
       <p class="followup-hint">${esc(g(U.followUpHint))}</p>
       <p class="followup-error" id="followup-phone-error" role="alert"></p>
@@ -1013,7 +1050,7 @@ async function submitPatientFollowUpPhone(event) {
   const input = $('followup-phone-input');
   const errorEl = $('followup-phone-error');
   const submitBtn = $('followup-phone-submit');
-  const rawPhone = input ? String(input.value || '').trim() : '';
+  const rawPhone = input ? sanitizeNumericPhoneInput(input) : '';
 
   if (errorEl) errorEl.textContent = '';
   if (!validatePatientPhoneInput(rawPhone)) {

@@ -1401,17 +1401,27 @@ test('dissatisfied submission shows optional patient follow-up phone card in EN/
   assert.doesNotMatch(app.innerHTML, /id="review-invite"/);
   assert.match(app.innerHTML, /Would you like a follow-up update by SMS\?/);
 
+  // Non-digit characters are blocked on keydown/beforeinput and stripped on input
+  assert.match(app.innerHTML, /inputmode="numeric" pattern="\[0-9\]\*"/);
+  const phoneInputEl = app.elements.get('followup-phone-input');
+  assert.equal(vm.runInContext("handleNumericPhoneKeyDown({ key: 'a', preventDefault() { globalThis.__blocked = true; } })", context), false);
+  assert.equal(vm.runInContext('globalThis.__blocked', context), true);
+  assert.equal(vm.runInContext("handleNumericPhoneKeyDown({ key: '7', preventDefault() {} })", context), true);
+  phoneInputEl.value = '+0788 abc-123 456!';
+  vm.runInContext("sanitizeNumericPhoneInput(document.getElementById('followup-phone-input'))", context);
+  assert.equal(phoneInputEl.value, '0788123456');
+
   // Invalid phone shows inline error without hitting API
-  app.elements.get('followup-phone-input').value = '123';
+  phoneInputEl.value = '123';
   await vm.runInContext('submitPatientFollowUpPhone()', context);
   assert.equal(phonePayload, null);
   assert.match(app.elements.get('followup-phone-error').textContent, /valid mobile number/i);
 
-  // Valid Rwandan phone posts to /api/feedback/follow-up-phone and renders saved confirmation
-  app.elements.get('followup-phone-input').value = '0788 123 456';
+  // Valid Rwandan phone posts to /api/feedback/follow-up-phone as digits-only and renders saved confirmation
+  phoneInputEl.value = '0788 123 456';
   await vm.runInContext('submitPatientFollowUpPhone()', context);
   assert.equal(phonePayload.feedbackId, '11111111-1111-4111-8111-111111111111');
-  assert.equal(phonePayload.phone, '0788 123 456');
+  assert.equal(phonePayload.phone, '0788123456');
   assert.match(app.innerHTML, /Follow-up number saved/);
   assert.match(app.innerHTML, /\+25078\*\*\*\*456/);
 
