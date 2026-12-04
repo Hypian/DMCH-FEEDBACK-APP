@@ -5633,27 +5633,41 @@ select:focus,
 
 .followup-input-wrap i {
   position: absolute;
-  left: 14px;
+  left: 15px;
+  top: 50%;
+  transform: translateY(-50%);
   font-size: 18px;
   color: #0f766e;
   pointer-events: none;
+  z-index: 1;
+  transition: color var(--dur-fast);
 }
 
-.followup-input {
+.followup-input-wrap:focus-within i {
+  color: #0d9488;
+}
+
+.followup-input-wrap input.followup-input {
   width: 100%;
   min-height: 50px;
-  padding: 12px 14px 12px 42px;
+  margin-bottom: 0;
+  padding: 13px 16px 13px 44px;
   border: 1.5px solid var(--border);
   border-radius: 14px;
   background: #ffffff;
   color: var(--ink);
   font: inherit;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 1.4;
   transition: border-color .18s ease, box-shadow .18s ease;
 }
 
-.followup-input:focus {
+.followup-input-wrap input.followup-input:hover {
+  border-color: rgba(15, 118, 110, 0.45);
+}
+
+.followup-input-wrap input.followup-input:focus {
   outline: none;
   border-color: #0f766e;
   box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.15);

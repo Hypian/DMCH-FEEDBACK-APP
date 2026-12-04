@@ -1623,6 +1623,9 @@ test('architectural modals, mask reveals, rubber-band scrollables, focus staging
   assert.match(script, /uiCraft\(\)\?\.beginActivity\(\)/);
   assert.match(script, /uiCraft\(\)\?\.pulseConfirm\(/);
   assert.doesNotMatch(script, /Math\.max\(0,\s*900\s*-/);
+
+  // 6. Follow-up phone input specificity beats global input[type=tel] so icon never collides
+  assert.match(styles, /\.followup-input-wrap input\.followup-input\s*\{[\s\S]*?padding:\s*13px 16px 13px 44px;/);
 });
 
 
