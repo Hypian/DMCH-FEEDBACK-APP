@@ -13,11 +13,11 @@ test('Vercel publishes the frontend and proxies backend routes to Render', () =>
   assert.deepEqual(config.rewrites, [
     {
       source: '/api/:path*',
-      destination: 'https://api.feedback.dreammedicalcenter.rw/api/:path*'
+      destination: 'https://dmch-feedback-app-api.onrender.com/api/:path*'
     },
     {
       source: '/webhooks/:path*',
-      destination: 'https://api.feedback.dreammedicalcenter.rw/webhooks/:path*'
+      destination: 'https://dmch-feedback-app-api.onrender.com/webhooks/:path*'
     }
   ]);
   const headers = config.headers[0].headers;
@@ -31,7 +31,8 @@ test('Render blueprint configures the Node API, health check, and required runti
   assert.match(config, /name: dmch-feedback-app-api/);
   assert.match(config, /startCommand: npm start/);
   assert.match(config, /healthCheckPath: \/api\/health/);
-  assert.match(config, /api\.feedback\.dreammedicalcenter\.rw/);
+  assert.match(config, /dmch-feedback-app-api\.onrender\.com/);
+  assert.match(config, /key: FRONTEND_ORIGIN\s+value: https:\/\/dmch-feedbackform\.vercel\.app/);
   assert.match(config, /key: NEON_DATABASE_URL\s+sync: false/);
   assert.match(config, /key: BETTER_AUTH_SECRET\s+sync: false/);
   assert.match(config, /key: DMC_DEVICE_HASH_SECRET\s+sync: false/);

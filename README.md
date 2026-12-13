@@ -26,7 +26,7 @@ Vercel serves the static frontend, Render runs the Node.js API and alert dispatc
 1. In Render, create a Blueprint from this repository and use the included [`render.yaml`](./render.yaml).
 2. Set `NEON_DATABASE_URL` to the existing pooled Neon connection string. Copy the existing production `BETTER_AUTH_SECRET` and `DMC_DEVICE_HASH_SECRET` into Render to preserve active sessions and the device submission cooldown. Render generates `CRON_SECRET`.
 3. Keep `ALERTS_DRY_RUN=true` until you have configured and tested alert delivery. Optional variables for Gemini, InTouch SMS, Resend email, SMTP, and fallback recipients can be added in the Render service's **Environment** settings.
-4. Configure the Render custom domain `api.feedback.dreammedicalcenter.rw` and follow Render's instructions to add its DNS record. The frontend origin is configured as `https://feedback.dreammedicalcenter.rw`.
+4. The service uses Render's default hostname, `https://dmch-feedback-app-api.onrender.com`; the frontend origin is configured as `https://dmch-feedbackform.vercel.app`. If Render assigns a different hostname, update `BETTER_AUTH_URL` and both Vercel rewrite destinations to match.
 5. Apply the Better Auth and application database migrations described in [Neon setup](#neon-setup) before accepting signups.
 
 Render's web service runs the alert dispatcher while the process is active. For continuously available API requests and recurring alerts, use an always-on Render instance; free instances may spin down while idle.
@@ -34,14 +34,14 @@ Render's web service runs the alert dispatcher while the process is active. For 
 ### 2. Deploy the frontend to Vercel
 
 1. Import the same GitHub repository into Vercel. Keep the project root at the repository root; [`vercel.json`](./vercel.json) sets `frontend/` as the static output directory and runs the test suite during builds.
-2. Add `feedback.dreammedicalcenter.rw` as the Vercel project domain and follow Vercel's DNS instructions.
-3. The Vercel rewrites send API and webhook requests to `api.feedback.dreammedicalcenter.rw`; no frontend API-origin variable is needed. Keep both hostnames under the same site so the app's session cookies work reliably.
+2. The existing Vercel domain is `https://dmch-feedbackform.vercel.app`; no custom-domain DNS change is required to serve the frontend.
+3. Vercel proxies API and webhook requests to the Render hostname; no frontend API-origin variable is needed. These same-origin rewrites keep browser sessions working.
 
-The API hostname is configured in `render.yaml` and `vercel.json`; the frontend hostname is configured in the Render `FRONTEND_ORIGIN` and the Vercel project domain settings. If you use different domains, update both files and Render's `FRONTEND_ORIGIN` / `BETTER_AUTH_URL` values together. Update DNS records at the DNS provider for both platforms; the DNS provider can remain separate from the hosting providers. Keep the current deployment running until the new health endpoint and sign-in flow are verified, then switch DNS and retire the old service after propagation.
+The API hostname is configured in `render.yaml` and `vercel.json`; the frontend hostname is configured in the Render `FRONTEND_ORIGIN` and the Vercel project domain settings. If you use different domains, update both files and Render's `FRONTEND_ORIGIN` / `BETTER_AUTH_URL` values together. Keep the current deployment running until the new health endpoint and sign-in flow are verified, then retire the old service.
 
 ### 3. Verify
 
-After both deployments are ready, `https://feedback.dreammedicalcenter.rw/api/health` should return `{"ok":true,"service":"dmch-feedback-app"}`. Also check `/api/departments`, then test signup, sign-in, and session persistence. Never commit `.env` or put database credentials in `frontend/`.
+After both deployments are ready, `https://dmch-feedbackform.vercel.app/api/health` should return `{"ok":true,"service":"dmch-feedback-app"}`. Also check `/api/departments`, then test signup, sign-in, and session persistence. Never commit `.env` or put database credentials in `frontend/`.
 
 ## Account approval and first administrator
 

@@ -5,11 +5,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://api.feedback.dreammedicalcenter.rw/api/:path*"
+      "destination": "https://dmch-feedback-app-api.onrender.com/api/:path*"
     },
     {
       "source": "/webhooks/:path*",
-      "destination": "https://api.feedback.dreammedicalcenter.rw/webhooks/:path*"
+      "destination": "https://dmch-feedback-app-api.onrender.com/webhooks/:path*"
     }
   ],
   "headers": [

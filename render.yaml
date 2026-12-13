@@ -6,8 +6,6 @@ services:
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
-    domains:
-      - api.feedback.dreammedicalcenter.rw
     envVars:
       - key: NODE_VERSION
         value: 22.5.0
@@ -16,9 +14,9 @@ services:
       - key: BETTER_AUTH_SECRET
         sync: false
       - key: BETTER_AUTH_URL
-        value: https://api.feedback.dreammedicalcenter.rw
+        value: https://dmch-feedback-app-api.onrender.com
       - key: FRONTEND_ORIGIN
-        value: https://feedback.dreammedicalcenter.rw
+        value: https://dmch-feedbackform.vercel.app
       - key: DMC_DEVICE_HASH_SECRET
         sync: false
       - key: GEMINI_MODEL
