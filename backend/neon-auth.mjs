@@ -10,11 +10,9 @@ import {
   normalizePhoneE164
 } from './services/contact-sync.mjs';
 
-const isWorkersRuntime = typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
-
 /**
  * Converts Node.js IncomingHttpHeaders or Web Headers into a standard Web Headers instance.
- * Works identically on Node.js and Cloudflare Workers without importing better-auth/node.
+ * Avoids runtime-specific header conversions.
  */
 export function toWebHeaders(rawHeaders) {
   if (rawHeaders instanceof Headers) return rawHeaders;
@@ -33,7 +31,6 @@ export function toWebHeaders(rawHeaders) {
 
 /**
  * Creates a request-isolated Neon Pool + Better Auth instance for the given environment.
- * On Cloudflare Workers, call this once per request and close `pool.end()` inside `ctx.waitUntil()`.
  */
 export function createAuthRuntime(env = process.env) {
   const databaseUrl = env.NEON_DATABASE_URL;
@@ -202,7 +199,6 @@ export function createAuthRuntime(env = process.env) {
 
 /**
  * Pure Web-Standard Node HTTP adapter for Better Auth (`server/server.js`).
- * Avoids importing `better-auth/node` so Workers bundles stay free of Node HTTP shims.
  */
 function createNodeAuthHandler(authInstance, baseURL) {
   return async (request, response) => {
@@ -250,7 +246,7 @@ function createNodeAuthHandler(authInstance, baseURL) {
 }
 
 let defaultRuntime = null;
-if (!isWorkersRuntime && process.env.NEON_DATABASE_URL && process.env.BETTER_AUTH_SECRET && process.env.BETTER_AUTH_URL) {
+if (process.env.NEON_DATABASE_URL && process.env.BETTER_AUTH_SECRET && process.env.BETTER_AUTH_URL) {
   defaultRuntime = createAuthRuntime(process.env);
 }
 

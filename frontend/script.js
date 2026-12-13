@@ -2353,7 +2353,56 @@ function admin() {
     </div>
   </div>`;
   if (adminLoading) {
-    $('app').innerHTML = `<div class="wrap adm adm-loading-wrap"><div class="card adm-loading-card" role="status" aria-live="polite"><div class="brand-reveal-stage adm-loading-logo-stage" aria-hidden="true"><img src="logo.svg" alt="DMC" width="760" height="221"><video class="brand-reveal-video" src="logo-reveal.mp4" autoplay muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true" onplaying="this.parentElement.classList.add('video-playing')" onended="this.parentElement.classList.remove('video-playing');this.style.display='none';" onerror="this.parentElement.classList.remove('video-playing');this.style.display='none';"></video></div><p class="adm-loading-label">Loading secure dashboard data…</p><div class="dmc-skeleton-wrap" aria-hidden="true"><div class="dmc-skeleton-kpis"><div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div><div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div><div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div></div></div></div></div>`;
+    $('app').innerHTML = `<div class="wrap adm adm-loading-wrap">
+      <div class="adm-header adm-loading-header">
+        <div class="adm-brand">
+          <div class="brand-reveal-stage adm-loading-logo-stage" aria-hidden="true">
+            <img src="logo.svg" alt="DMC" width="760" height="221" decoding="async">
+            <video class="brand-reveal-video" src="logo-reveal.mp4" autoplay muted playsinline webkit-playsinline disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true" onplaying="this.parentElement.classList.add('video-playing')" onended="this.parentElement.classList.remove('video-playing');this.style.display='none';" onerror="this.parentElement.classList.remove('video-playing');this.style.display='none';"></video>
+          </div>
+          <div class="adm-title"><span>Executive Quality Dashboard</span><h2>Patient Experience &amp; OPD Performance</h2></div>
+        </div>
+        <div class="adm-actions" aria-hidden="true"><span class="adm-loading-action"></span><span class="adm-loading-action short"></span></div>
+      </div>
+      <div class="adm-loading-status" role="status" aria-live="polite"><span class="adm-loading-status-dot"></span><span>Loading secure dashboard data…</span></div>
+      <div class="adm-loading-tabs" aria-hidden="true">
+        <span><i class="dmc-skel-line"></i></span><span><i class="dmc-skel-line"></i></span>
+        <span><i class="dmc-skel-line"></i></span><span><i class="dmc-skel-line"></i></span>
+        <span><i class="dmc-skel-line"></i></span><span><i class="dmc-skel-line"></i></span>
+        <span><i class="dmc-skel-line"></i></span><span><i class="dmc-skel-line"></i></span>
+      </div>
+      <div class="adm-loading-date" aria-hidden="true"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line md"></span></div>
+      <div class="adm-loading-filter" aria-hidden="true">
+        <div><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+        <div class="adm-loading-filter-pills"><span></span><span></span><span></span></div>
+      </div>
+      <div class="adm-loading-kpis" aria-hidden="true">
+        <div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+        <div class="dmc-skel-card"><span class="dmc-skel-line sm"></span><span class="dmc-skel-line lg"></span></div>
+      </div>
+      <section class="adm-loading-panel" aria-hidden="true">
+        <div class="adm-loading-panel-heading"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+        <div class="adm-loading-cohorts">
+          <div class="adm-loading-cohort"><span class="dmc-skel-line md"></span><div class="adm-loading-metrics"><span></span><span></span><span></span><span></span></div></div>
+          <div class="adm-loading-cohort"><span class="dmc-skel-line md"></span><div class="adm-loading-metrics"><span></span><span></span><span></span><span></span></div></div>
+        </div>
+      </section>
+      <div class="adm-loading-chart-grid" aria-hidden="true">
+        <section class="adm-loading-panel">
+          <div class="adm-loading-panel-heading"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+          <div class="adm-loading-chart">
+            <div class="adm-loading-donut"></div>
+            <div class="adm-loading-legend"><span></span><span></span><span></span><span></span></div>
+          </div>
+        </section>
+        <section class="adm-loading-panel">
+          <div class="adm-loading-panel-heading"><span class="dmc-skel-line md"></span><span class="dmc-skel-line sm"></span></div>
+          <div class="adm-loading-bars"><span></span><span></span><span></span><span></span><span></span></div>
+        </section>
+      </div>
+    </div>`;
     return;
   }
   if (!adminSession) {

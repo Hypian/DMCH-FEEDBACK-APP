@@ -15,8 +15,6 @@ const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const responseFields = 'id, submitted_at, language, department_id, department_name, answers, is_demo, user_id, sentiment, urgent, urgent_reason, urgent_signals, analysis_source, detected_language';
 const responseFieldsWithFollowUp = `${responseFields}, patient_phone_e164, patient_followup_opt_in, followup_status, assigned_to_user_id, assigned_to_name, ai_brief, committee_notes, discussed_at, discussed_by, ai_response_analysis, followup_sms_draft, followup_sms_text, followup_sent_at, followup_sent_by, followup_message_id`;
-const isWorkersRuntime = typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
-
 function timingSafeSecretEqual(provided, expected) {
   const a = crypto.createHash('sha256').update(String(provided)).digest();
   const b = crypto.createHash('sha256').update(String(expected)).digest();
@@ -25,10 +23,9 @@ function timingSafeSecretEqual(provided, expected) {
 
 /**
  * Factory creating a request-isolated Neon API handler.
- * On Cloudflare Workers, pass the per-request `pool`, `getAuthSession`, `env`, and `waitUntil`.
- * On Node.js, the default `handleNeonApi` export wraps this with the shared server pool.
+ * The default `handleNeonApi` export wraps this with the shared server pool.
  */
-export function createNeonApiHandler({ pool, getAuthSession, env = process.env, waitUntil = null }) {
+export function createNeonApiHandler({ pool, getAuthSession, env = process.env }) {
   const hashSecret = env.DMC_DEVICE_HASH_SECRET;
   if (!hashSecret || Buffer.byteLength(hashSecret, 'utf8') < 32) {
     throw new Error('DMC_DEVICE_HASH_SECRET must be configured with at least 32 bytes.');
@@ -304,11 +301,9 @@ async function saveFeedback(body) {
 
     if (alertDecision.flag) {
       // Fire immediate parallel dispatch without delaying the patient's HTTP response.
-      // On Cloudflare Workers, attach to waitUntil so the alert finishes before the isolate closes.
-      const dispatchPromise = processPendingAlerts(pool, { limit: 10 }).catch((err) =>
+      void processPendingAlerts(pool, { limit: 10 }).catch((err) =>
         console.warn('[IMMEDIATE ALERT DISPATCH WARN]', err.message)
       );
-      if (typeof waitUntil === 'function') waitUntil(dispatchPromise);
     }
 
     return {
@@ -1561,13 +1556,13 @@ return async function handleNeonApi(request, response, url) {
 };
 }
 
-const defaultApiHandler = (!isWorkersRuntime && pool && process.env.DMC_DEVICE_HASH_SECRET)
+const defaultApiHandler = (pool && process.env.DMC_DEVICE_HASH_SECRET)
   ? createNeonApiHandler({ pool, getAuthSession, env: process.env })
   : null;
 
 export async function handleNeonApi(request, response, url) {
   if (!defaultApiHandler) {
-    throw new Error('Default Neon API handler is not initialized. Use createNeonApiHandler() on Cloudflare Workers.');
+    throw new Error('Default Neon API handler is not initialized.');
   }
   return defaultApiHandler(request, response, url);
 }

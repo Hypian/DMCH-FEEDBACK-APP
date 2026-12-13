@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: dmch-feedback-app-api
+    runtime: node
+    region: frankfurt
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    domains:
+      - api.feedback.dreammedicalcenter.rw
+    envVars:
+      - key: NODE_VERSION
+        value: 22.5.0
+      - key: NEON_DATABASE_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: BETTER_AUTH_URL
+        value: https://api.feedback.dreammedicalcenter.rw
+      - key: FRONTEND_ORIGIN
+        value: https://feedback.dreammedicalcenter.rw
+      - key: DMC_DEVICE_HASH_SECRET
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: REDACT_BEFORE_LLM
+        value: "true"
+      - key: ALERTS_DRY_RUN
+        value: "true"
+      - key: SMS_PROVIDER
+        value: intouch
+      - key: ESCALATE_CRITICAL_MINUTES
+        value: "15"
+      - key: ESCALATE_HIGH_MINUTES
+        value: "60"
+      - key: ALERT_INCLUDE_EXCERPT
+        value: "false"
+      - key: CRON_SECRET
+        generateValue: true

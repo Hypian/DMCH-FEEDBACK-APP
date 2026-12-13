@@ -151,11 +151,9 @@ Notice: To protect patient privacy, patient identification and verbatim clinical
   return { subject, text: plainText, html };
 }
 
-const isWorkersRuntime = typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 let cachedTransporter = null;
 
 async function getTransporter() {
-  if (isWorkersRuntime) return null;
   if (cachedTransporter) return cachedTransporter;
 
   const host = process.env.SMTP_HOST;
@@ -168,9 +166,7 @@ async function getTransporter() {
     return null;
   }
 
-  // Dynamic non-literal specifier keeps Nodemailer (Node TCP/child_process) out of Cloudflare Workers bundles.
-  const nodemailerModuleName = 'nodemailer';
-  const mod = await import(nodemailerModuleName);
+  const mod = await import('nodemailer');
   const nodemailer = mod.default || mod;
 
   cachedTransporter = nodemailer.createTransport({
@@ -184,8 +180,7 @@ async function getTransporter() {
 }
 
 /**
- * Dispatches an email alert using Resend HTTP API (Cloudflare Workers compatible)
- * or Nodemailer SMTP (Node.js runtime).
+ * Dispatches an email alert using the Resend HTTP API or Nodemailer SMTP.
  *
  * @param {object} recipient Staff contact { id, name, email }
  * @param {object} payload Alert details { feedbackId, severity, departmentName, reason, language, dashboardUrl, isEscalation }
@@ -219,7 +214,7 @@ export async function sendAlertEmail(recipient, payload = {}, options = {}) {
 
   const fromAddress = process.env.EMAIL_FROM || 'DMC Hospital Alerts <alerts@dmchospital.org>';
 
-  // 1. HTTP Email API (Resend) — works natively on Cloudflare Workers AND Node.js
+  // Prefer HTTP email delivery when a Resend API key is configured.
   const resendApiKey = options.resendApiKey || process.env.RESEND_API_KEY;
   if (resendApiKey) {
     const fetchFn = options.fetchImpl || fetch;
@@ -242,14 +237,10 @@ export async function sendAlertEmail(recipient, payload = {}, options = {}) {
     };
   }
 
-  // 2. Nodemailer SMTP (Node.js runtime only — raw SMTP sockets are unavailable on Cloudflare Workers)
+  // Fall back to SMTP when no Resend API key is configured.
   const transporter = await getTransporter();
   if (!transporter) {
-    throw new Error(
-      isWorkersRuntime
-        ? 'Email delivery on Cloudflare Workers requires RESEND_API_KEY (or configure staff phone numbers for InTouch SMS).'
-        : 'SMTP configuration missing (SMTP_HOST or RESEND_API_KEY required in environment).'
-    );
+    throw new Error('SMTP configuration missing (SMTP_HOST or RESEND_API_KEY required in environment).');
   }
 
   const info = await transporter.sendMail({
