@@ -73,6 +73,9 @@ function authErrorMessage(error, action) {
   if (text.includes('fetch') || text.includes('network')) {
     return 'Could not reach the authentication service. Check your connection and try again.';
   }
+  if (error?.status === 404 || error?.status >= 500) {
+    return 'The authentication service is unavailable. Please try again shortly.';
+  }
   if (action === 'signup') {
     return 'Could not create the account. Check the details and try again.';
   }
@@ -202,6 +205,7 @@ async function initialize() {
       }
     } catch (error) {
       showMessage(authErrorMessage(error, 'session'));
+      authPageReady = true;
       return;
     }
   }

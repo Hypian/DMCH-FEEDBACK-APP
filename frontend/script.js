@@ -273,9 +273,9 @@ const U = {
     'Iyi browser ntiyashoboye kubika ibisubizo. Emera ububiko bw’urubuga wongere ugerageze.'
   ],
   connectionError: [
-    'The feedback server is unavailable. Run npm start in the project folder, open the URL it prints (normally http://localhost:5173), and configure the required Neon settings in .env.',
-    'Le serveur de commentaires est indisponible. Exécutez npm start dans le dossier du projet, ouvrez l’adresse affichée (normalement http://localhost:5173) et configurez les paramètres Neon requis dans .env.',
-    'Seriveri yakira ibitekerezo ntiboneka. Koresha npm start muri dosiye y’umushinga, ufungure aderesi igaragazwa (akenshi http://localhost:5173), kandi ushyire amakuru asabwa ya Neon muri .env.'
+    'The feedback server is unavailable. Please try again shortly.',
+    'Le serveur de commentaires est indisponible. Veuillez réessayer dans quelques instants.',
+    'Seriveri yakira ibitekerezo ntiboneka. Nyamuneka ongera ugerageze mu kanya.'
   ],
   submitError: [
     'We could not save your feedback. Check your connection and try again.',

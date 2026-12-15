@@ -841,7 +841,7 @@ test('a device with a recent response cannot start another survey', async () => 
   assert.equal(storage.has('dmc_device_id'), true);
 });
 
-test('survey startup explains how to restore the feedback server connection', async () => {
+test('survey startup shows a production-safe server unavailable message', async () => {
   const { app, context } = makeContext(async () => {
     throw new TypeError('Failed to fetch');
   });
@@ -850,8 +850,8 @@ test('survey startup explains how to restore the feedback server connection', as
   await vm.runInContext('startSurvey()', context);
 
   const message = vm.runInContext("$('intro-error').textContent", context);
-  assert.match(message, /Run npm start in the project folder/);
-  assert.match(message, /configure the required Neon settings in \.env/);
+  assert.match(message, /feedback server is unavailable/);
+  assert.match(message, /try again shortly/);
 });
 
 test('a local submission within 24 hours restores the completion screen without network access', () => {

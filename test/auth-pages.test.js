@@ -140,6 +140,26 @@ test('login displays pending and rejected dialogs and signs out before denying a
       getAccountStatus: async () => ({ status }),
       signOut: async () => { signOutCalls += 1; return { error: null }; }
     });
+
+    test('login enables submission after the session check fails so the server error is shown', async () => {
+      let signInCalls = 0;
+      const page = createAuthPage('login', {
+        redirectIfLoggedIn: async () => {
+          throw { status: 404, message: 'Authentication request failed.' };
+        },
+        signIn: async () => {
+          signInCalls += 1;
+          throw { status: 404, message: 'Authentication request failed.' };
+        }
+      });
+
+      await page.context.authInitialize();
+      page.form.values = { username: 'test_patient', password: 'Strong-pass-123' };
+      await submit(page.form).result;
+
+      assert.equal(signInCalls, 1);
+      assert.match(page.message.textContent, /authentication service is unavailable/i);
+    });
     await page.context.authInitialize();
     page.form.values = { username: 'test_patient', password: 'Strong-pass-123' };
 
