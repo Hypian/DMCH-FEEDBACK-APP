@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: dmch-feedback-app-api
+    name: dmch-feedback-app
     runtime: node
     region: frankfurt
     buildCommand: npm ci
@@ -14,7 +14,7 @@ services:
       - key: BETTER_AUTH_SECRET
         sync: false
       - key: BETTER_AUTH_URL
-        value: https://dmch-feedback-app-api.onrender.com
+        value: https://dmch-feedback-app.onrender.com
       - key: FRONTEND_ORIGIN
         value: https://dmch-feedbackform.vercel.app
       - key: DMC_DEVICE_HASH_SECRET

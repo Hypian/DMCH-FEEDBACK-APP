@@ -26,7 +26,7 @@ Vercel serves the static frontend, Render runs the Node.js API and alert dispatc
 1. In Render, create a Blueprint from this repository and use the included [`render.yaml`](./render.yaml).
 2. Set `NEON_DATABASE_URL` to the existing pooled Neon connection string. Copy the existing production `BETTER_AUTH_SECRET` and `DMC_DEVICE_HASH_SECRET` into Render to preserve active sessions and the device submission cooldown. Render generates `CRON_SECRET`.
 3. Keep `ALERTS_DRY_RUN=true` until you have configured and tested alert delivery. Optional variables for Gemini, InTouch SMS, Resend email, SMTP, and fallback recipients can be added in the Render service's **Environment** settings.
-4. The service uses Render's default hostname, `https://dmch-feedback-app-api.onrender.com`; the frontend origin is configured as `https://dmch-feedbackform.vercel.app`. If Render assigns a different hostname, update `BETTER_AUTH_URL` and both Vercel rewrite destinations to match.
+4. The service uses Render's default hostname, `https://dmch-feedback-app.onrender.com`; the frontend origin is configured as `https://dmch-feedbackform.vercel.app`. If Render assigns a different hostname, update `BETTER_AUTH_URL` and both Vercel rewrite destinations to match.
 5. Apply the Better Auth and application database migrations described in [Neon setup](#neon-setup) before accepting signups.
 
 Render's web service runs the alert dispatcher while the process is active. For continuously available API requests and recurring alerts, use an always-on Render instance; free instances may spin down while idle.

@@ -14,11 +14,11 @@ test('Vercel publishes the frontend and proxies backend routes to Render', () =>
   assert.deepEqual(config.rewrites, [
     {
       source: '/api/:path*',
-      destination: 'https://dmch-feedback-app-api.onrender.com/api/:path*'
+      destination: 'https://dmch-feedback-app.onrender.com/api/:path*'
     },
     {
       source: '/webhooks/:path*',
-      destination: 'https://dmch-feedback-app-api.onrender.com/webhooks/:path*'
+      destination: 'https://dmch-feedback-app.onrender.com/webhooks/:path*'
     }
   ]);
   assert.deepEqual(frontendConfig.rewrites, config.rewrites);
@@ -30,10 +30,10 @@ test('Vercel publishes the frontend and proxies backend routes to Render', () =>
 test('Render blueprint configures the Node API, health check, and required runtime secrets', () => {
   const config = fs.readFileSync(path.join(root, 'render.yaml'), 'utf8');
 
-  assert.match(config, /name: dmch-feedback-app-api/);
+  assert.match(config, /name: dmch-feedback-app/);
   assert.match(config, /startCommand: npm start/);
   assert.match(config, /healthCheckPath: \/api\/health/);
-  assert.match(config, /dmch-feedback-app-api\.onrender\.com/);
+  assert.match(config, /dmch-feedback-app\.onrender\.com/);
   assert.match(config, /key: FRONTEND_ORIGIN\s+value: https:\/\/dmch-feedbackform\.vercel\.app/);
   assert.match(config, /key: NEON_DATABASE_URL\s+sync: false/);
   assert.match(config, /key: BETTER_AUTH_SECRET\s+sync: false/);

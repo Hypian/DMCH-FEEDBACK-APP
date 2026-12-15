@@ -3,11 +3,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://dmch-feedback-app-api.onrender.com/api/:path*"
+      "destination": "https://dmch-feedback-app.onrender.com/api/:path*"
     },
     {
       "source": "/webhooks/:path*",
-      "destination": "https://dmch-feedback-app-api.onrender.com/webhooks/:path*"
+      "destination": "https://dmch-feedback-app.onrender.com/webhooks/:path*"
     }
   ],
   "headers": [
