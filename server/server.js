@@ -14,9 +14,15 @@ const DATA_DIR = process.env.DMC_DATA_DIR || path.join(ROOT, 'data');
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || '0.0.0.0';
 const TRUSTED_ORIGINS = new Set(
-  [process.env.FRONTEND_ORIGIN, process.env.BETTER_AUTH_URL]
+  [
+    process.env.FRONTEND_ORIGIN,
+    process.env.BETTER_AUTH_URL,
+    ...(typeof process.env.TRUSTED_ORIGINS === 'string'
+      ? process.env.TRUSTED_ORIGINS.split(',')
+      : [])
+  ]
     .filter(Boolean)
-    .map((origin) => new URL(origin).origin)
+    .map((origin) => new URL(origin.trim()).origin)
 );
 const DISABLED_AUTH_PATHS = new Set([
   '/api/auth/sign-in/email',

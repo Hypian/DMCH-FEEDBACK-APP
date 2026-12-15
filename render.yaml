@@ -17,6 +17,8 @@ services:
         value: https://dmch-feedback-app.onrender.com
       - key: FRONTEND_ORIGIN
         value: https://dmch-feedbackform.vercel.app
+      - key: TRUSTED_ORIGINS
+        value: https://feedback.dreammedicalcenter.rw
       - key: DMC_DEVICE_HASH_SECRET
         sync: false
       - key: GEMINI_MODEL

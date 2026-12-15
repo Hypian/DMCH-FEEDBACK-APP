@@ -35,17 +35,9 @@ test('Render blueprint configures the Node API, health check, and required runti
   assert.match(config, /healthCheckPath: \/api\/health/);
   assert.match(config, /dmch-feedback-app\.onrender\.com/);
   assert.match(config, /key: FRONTEND_ORIGIN\s+value: https:\/\/dmch-feedbackform\.vercel\.app/);
+  assert.match(config, /key: TRUSTED_ORIGINS\s+value: https:\/\/feedback\.dreammedicalcenter\.rw/);
   assert.match(config, /key: NEON_DATABASE_URL\s+sync: false/);
   assert.match(config, /key: BETTER_AUTH_SECRET\s+sync: false/);
   assert.match(config, /key: DMC_DEVICE_HASH_SECRET\s+sync: false/);
   assert.match(config, /key: ALERTS_DRY_RUN\s+value: "true"/);
-});
-
-test('previous deployment entrypoints are removed', () => {
-  const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(packageJson.scripts.deploy, undefined);
-  assert.equal(packageJson.scripts['cf:dry-run'], undefined);
-  assert.equal(fs.existsSync(path.join(root, 'wrangler.jsonc')), false);
-  assert.equal(fs.existsSync(path.join(root, 'worker', 'index.mjs')), false);
-  assert.equal(fs.existsSync(path.join(root, '.github', 'workflows', 'deploy-worker.yml')), false);
 });

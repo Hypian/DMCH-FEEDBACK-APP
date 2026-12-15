@@ -20,6 +20,7 @@ test('browser submissions are deduplicated for 24 hours, then accepted again', a
       DMC_TEST_MODE: '1',
       FRONTEND_ORIGIN: 'https://hypian.github.io',
       BETTER_AUTH_URL: 'http://localhost:5173',
+      TRUSTED_ORIGINS: 'https://feedback.dreammedicalcenter.rw',
       HOST: '127.0.0.1',
       PORT: '0'
     },
@@ -82,6 +83,15 @@ test('browser submissions are deduplicated for 24 hours, then accepted again', a
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://hypian.github.io');
     assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+    const customDomainPreflight = await fetch(`${address}/api/check`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://feedback.dreammedicalcenter.rw' }
+    });
+    assert.equal(customDomainPreflight.status, 204);
+    assert.equal(
+      customDomainPreflight.headers.get('access-control-allow-origin'),
+      'https://feedback.dreammedicalcenter.rw'
+    );
     const untrustedPreflight = await fetch(`${address}/api/check`, {
       method: 'OPTIONS',
       headers: { Origin: 'https://untrusted.example' }
