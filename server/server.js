@@ -242,7 +242,11 @@ async function getStaticFile(filePath) {
 }
 
 async function serveStatic(request, response, pathname) {
-  const relativePath = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
+  const relativePath = pathname === '/'
+    ? 'index.html'
+    : pathname === '/admin' || pathname === '/admin/'
+      ? 'login.html'
+      : decodeURIComponent(pathname.slice(1));
   const baseName = path.basename(relativePath);
   if (baseName === '_headers' || baseName === '_redirects' || baseName.startsWith('.')) {
     response.writeHead(404);

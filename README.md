@@ -36,6 +36,7 @@ Render's web service runs the alert dispatcher while the process is active. For 
 1. Import the same GitHub repository into Vercel. Keep the project root at the repository root; [`vercel.json`](./vercel.json) sets `frontend/` as the static output directory and runs the test suite during builds.
 2. The existing Vercel domain is `https://dmch-feedbackform.vercel.app`. Configure `feedback.dreammedicalcenter.rw` as a custom domain on the same Vercel project so both URLs serve the frontend.
 3. Vercel proxies API and webhook requests to the Render hostname; no frontend API-origin variable is needed. These same-origin rewrites keep browser sessions working.
+4. Open the admin sign-in and dashboard flow at `https://feedback.dreammedicalcenter.rw/admin`; successful sign-in continues to the existing admin dashboard.
 
 The API hostname is configured in `render.yaml` and `vercel.json`; the frontend hostnames are configured in Render's `FRONTEND_ORIGIN` / `TRUSTED_ORIGINS` and the Vercel project domain settings. If you use different domains, update both files and the Render environment values together. Keep the current deployment running until the new health endpoint and sign-in flow are verified, then retire the old service.
 

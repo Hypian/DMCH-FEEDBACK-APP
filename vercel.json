@@ -4,6 +4,14 @@
   "outputDirectory": "frontend",
   "rewrites": [
     {
+      "source": "/admin",
+      "destination": "/login.html"
+    },
+    {
+      "source": "/admin/",
+      "destination": "/login.html"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://dmch-feedback-app.onrender.com/api/:path*"
     },

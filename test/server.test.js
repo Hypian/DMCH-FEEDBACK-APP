@@ -67,6 +67,11 @@ test('browser submissions are deduplicated for 24 hours, then accepted again', a
     const homepage = await fetch(address);
     assert.equal(homepage.status, 200);
     assert.match(await homepage.text(), /Patient Feedback/);
+    for (const adminPath of ['/admin', '/admin/']) {
+      const adminPortal = await fetch(`${address}${adminPath}`);
+      assert.equal(adminPortal.status, 200);
+      assert.match(await adminPortal.text(), /data-auth-page="login"/);
+    }
     const healthGet = await fetch(`${address}/api/health`);
     assert.equal(healthGet.status, 200);
     const healthJson = await healthGet.json();

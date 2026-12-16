@@ -13,6 +13,14 @@ test('Vercel publishes the frontend and proxies backend routes to Render', () =>
   assert.equal(config.buildCommand, 'npm test');
   assert.deepEqual(config.rewrites, [
     {
+      source: '/admin',
+      destination: '/login.html'
+    },
+    {
+      source: '/admin/',
+      destination: '/login.html'
+    },
+    {
       source: '/api/:path*',
       destination: 'https://dmch-feedback-app.onrender.com/api/:path*'
     },
