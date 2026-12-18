@@ -162,9 +162,10 @@ class FollowUpMockPool {
       return { rowCount: row ? 1 : 0, rows: row ? [{ ...row }] : [] };
     }
     if (norm.startsWith('update public.feedback_responses set patient_phone_e164 = $1')) {
-      const row = this.responses.get(values[1]);
+      const row = this.responses.get(values[2]);
       if (!row) return { rowCount: 0, rows: [] };
       row.patient_phone_e164 = values[0];
+      row.patient_phone_hash = values[1];
       row.patient_followup_opt_in = true;
       if (row.followup_status === 'none') row.followup_status = 'pending';
       return { rowCount: 1, rows: [{ id: row.id }] };
@@ -507,6 +508,8 @@ test('end-to-end follow-up API: dissatisfied submit -> patient phone opt-in -> b
   assert.equal(briefRes.statusCode, 200);
   assert.match(briefRes.json().brief, /Dr\. Jane Uwimana/);
   assert.equal(briefRes.json().feedback.assigned_to_name, 'Dr. Jane Uwimana');
+  assert.equal(Object.hasOwn(briefRes.json().feedback, 'patient_phone_e164'), false);
+  assert.equal(Object.hasOwn(briefRes.json().feedback, 'patient_phone_hash'), false);
 
   // 8. Mark as discussed & analyze patient feedback + committee message
   const discussRes = await invoke('PATCH', `/api/responses/${dissBody.feedbackId}/followup/discuss`, {

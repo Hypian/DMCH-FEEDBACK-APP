@@ -258,6 +258,7 @@ where c.user_id is not null
 -- 11. Dissatisfied Patient Optional Phone Follow-Up & AI Committee Resolution Workflow
 alter table public.feedback_responses
   add column if not exists patient_phone_e164 text,
+  add column if not exists patient_phone_hash text,
   add column if not exists patient_followup_opt_in boolean not null default false,
   add column if not exists followup_status text not null default 'none'
     check (followup_status in ('none', 'pending', 'discussed', 'sent')),

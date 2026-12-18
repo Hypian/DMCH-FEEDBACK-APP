@@ -116,6 +116,20 @@ function signFollowUpToken(feedbackId, deviceHash) {
   return crypto.createHmac('sha256', hashSecret).update(`followup:${feedbackId}:${deviceHash}`).digest('hex');
 }
 
+function hashPatientPhone(phone) {
+  return crypto.createHmac('sha256', hashSecret).update(`patient-phone:${normalizePhoneE164(phone) || phone}`).digest('hex');
+}
+
+function sanitizeFollowUpRow(row) {
+  if (!row || typeof row !== 'object') return row;
+  const phone = typeof row.patient_phone_e164 === 'string' ? row.patient_phone_e164 : '';
+  const sanitized = { ...row };
+  delete sanitized.patient_phone_e164;
+  delete sanitized.patient_phone_hash;
+  sanitized.patient_phone_masked = phone ? maskPhoneNumber(phone) : '';
+  return sanitized;
+}
+
 async function getAdminSession(request, response) {
   const session = await getAuthSession(request.headers);
   if (!session?.user) {
@@ -450,7 +464,7 @@ return async function handleNeonApi(request, response, url) {
          limit 200`
       ).catch(() => ({ rows: [] }));
     });
-    sendJson(response, 200, result.rows);
+    sendJson(response, 200, result.rows.map(sanitizeFollowUpRow));
     return true;
   }
 
@@ -878,11 +892,12 @@ return async function handleNeonApi(request, response, url) {
     const updated = await pool.query(
       `update public.feedback_responses
        set patient_phone_e164 = $1,
+           patient_phone_hash = $2,
            patient_followup_opt_in = true,
            followup_status = case when followup_status = 'none' then 'pending' else followup_status end
-       where id = $2
+       where id = $3
        returning id`,
-      [phone, feedbackId]
+      [phone, hashPatientPhone(phone), feedbackId]
     );
     if (updated.rowCount === 0) {
       sendJson(response, 404, { error: 'response_not_found' });
@@ -994,7 +1009,7 @@ return async function handleNeonApi(request, response, url) {
       sendJson(response, 200, {
         ok: true,
         ...briefResult,
-        feedback: updated.rows[0]
+        feedback: sanitizeFollowUpRow(updated.rows[0])
       });
       return true;
     }
@@ -1083,7 +1098,7 @@ return async function handleNeonApi(request, response, url) {
         draftSms: row.followup_sms_draft || draftSms,
         canSendSms: Boolean(row.patient_phone_e164),
         maskedPhone: row.patient_phone_e164 ? maskPhoneNumber(row.patient_phone_e164) : '',
-        feedback: row
+        feedback: sanitizeFollowUpRow(row)
       });
       return true;
     }
@@ -1181,7 +1196,7 @@ return async function handleNeonApi(request, response, url) {
         messageId: sendResult.messageId,
         maskedPhone,
         smsText: sendResult.text,
-        feedback: updated.rows[0]
+        feedback: sanitizeFollowUpRow(updated.rows[0])
       });
       return true;
     }

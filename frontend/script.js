@@ -491,7 +491,7 @@ function toFeedbackResponse(row) {
     signals: Array.isArray(row.urgent_signals) ? row.urgent_signals : [],
     analysisSource: row.analysis_source || '',
     detectedLang: row.detected_language || row.language || 'en',
-    patientPhone: row.patient_phone_e164 || '',
+    patientPhone: row.patient_phone_masked || '',
     patientFollowUpOptIn: Boolean(row.patient_followup_opt_in || row.patient_phone_e164),
     followUpStatus: row.followup_status || 'none',
     assignedToUserId: row.assigned_to_user_id || '',
@@ -1018,7 +1018,6 @@ function renderFollowUpOptIn(followUpInfo) {
     return `<section class="followup-optin is-saved" id="followup-optin" aria-labelledby="followup-optin-title">
       <div class="followup-icon-badge is-saved" aria-hidden="true"><i class='bx bx-check-shield'></i></div>
       <h2 id="followup-optin-title">${esc(g(U.followUpSavedTitle))}</h2>
-      ${followUpInfo.maskedPhone ? `<p class="followup-saved-phone"><i class='bx bx-message-rounded-check'></i> ${esc(followUpInfo.maskedPhone)}</p>` : ''}
       <p class="followup-body">${esc(g(U.followUpSavedBody))}</p>
     </section>`;
   }
@@ -2364,7 +2363,6 @@ function admin() {
         </div>
         <div class="adm-actions" aria-hidden="true"><span class="adm-loading-action"></span><span class="adm-loading-action short"></span></div>
       </div>
-      <div class="adm-loading-status" role="status" aria-live="polite"><span class="adm-loading-status-dot"></span><span>Loading secure dashboard data…</span></div>
       <div class="adm-loading-tabs" aria-hidden="true">
         <span><i class="dmc-skel-line"></i></span><span><i class="dmc-skel-line"></i></span>
         <span><i class="dmc-skel-line"></i></span><span><i class="dmc-skel-line"></i></span>
@@ -3349,7 +3347,7 @@ function feedbacksUI() {
   if (feedbackFollowUpFilter === 'with_phone') {
     R = R.filter((r) => Boolean(r.patientPhone || r.patientFollowUpOptIn));
   } else if (feedbackFollowUpFilter === 'pending') {
-    R = R.filter((r) => r.followUpStatus === 'pending' || (Boolean(r.patientPhone) && r.followUpStatus === 'none'));
+    R = R.filter((r) => r.followUpStatus === 'pending' || (Boolean(r.patientFollowUpOptIn || r.patientPhone) && r.followUpStatus === 'none'));
   } else if (feedbackFollowUpFilter === 'discussed') {
     R = R.filter((r) => r.followUpStatus === 'discussed');
   } else if (feedbackFollowUpFilter === 'sent') {
@@ -3401,7 +3399,7 @@ function feedbacksUI() {
   const unackCount = dateFiltered.filter((r) => feedbackAlerts.some((a) => a.feedback_id === r.id && !a.acknowledged_at && a.status !== 'failed')).length;
   const failedCount = dateFiltered.filter((r) => feedbackAlerts.some((a) => a.feedback_id === r.id && a.status === 'failed')).length;
   const followUpPhoneCount = dateFiltered.filter((r) => Boolean(r.patientPhone || r.patientFollowUpOptIn)).length;
-  const followUpPendingCount = dateFiltered.filter((r) => r.followUpStatus === 'pending' || (Boolean(r.patientPhone) && r.followUpStatus === 'none')).length;
+  const followUpPendingCount = dateFiltered.filter((r) => r.followUpStatus === 'pending' || (Boolean(r.patientFollowUpOptIn || r.patientPhone) && r.followUpStatus === 'none')).length;
   const followUpDiscussedCount = dateFiltered.filter((r) => r.followUpStatus === 'discussed').length;
   const followUpSentCount = dateFiltered.filter((r) => r.followUpStatus === 'sent').length;
 
@@ -3781,7 +3779,7 @@ function renderFollowUpWorkflowSection(r, extra = {}) {
     ? { cls: 'status-sent', icon: 'bx-check-double', label: 'Follow-Up SMS Sent' }
     : r.followUpStatus === 'discussed'
       ? { cls: 'status-discussed', icon: 'bx-conversation', label: 'Discussed by Committee' }
-      : (r.followUpStatus === 'pending' || r.patientPhone || r.urgent)
+      : (r.followUpStatus === 'pending' || r.patientFollowUpOptIn || r.patientPhone || r.urgent)
         ? { cls: 'status-pending', icon: 'bx-time-five', label: 'Awaiting Discussion' }
         : { cls: 'status-none', icon: 'bx-message-square-dots', label: 'Optional Follow-Up' };
 
@@ -3794,11 +3792,11 @@ function renderFollowUpWorkflowSection(r, extra = {}) {
   const isMockSent = String(r.followUpMessageId || '').startsWith('mock_');
   const canPersist = Boolean(safeId);
 
-  const contactBanner = r.patientPhone
+  const contactBanner = r.patientFollowUpOptIn || r.patientPhone
     ? `<div class="fu-contact-banner has-phone">
         <div class="fu-contact-icon"><i class='bx bx-phone-call'></i></div>
         <div class="fu-contact-copy">
-          <strong>Patient opted in for SMS follow-up: <code>${esc(r.patientPhone)}</code></strong>
+          <strong>Patient opted in for SMS follow-up${r.patientPhone ? `: <code>${esc(r.patientPhone)}</code>` : ''}</strong>
           <span>Follow-up SMS will be drafted in <b>${esc(langLabel)}</b> and prompted for confirmation after committee discussion &amp; AI analysis.</span>
         </div>
       </div>`
@@ -3863,7 +3861,7 @@ function renderFollowUpWorkflowSection(r, extra = {}) {
       </div>`
     : '';
 
-  const showSmsBox = Boolean(r.patientPhone || draftSmsValue);
+  const showSmsBox = Boolean(r.patientFollowUpOptIn || r.patientPhone || draftSmsValue);
 
   return `<section class="fbd-section fbd-followup-section" id="fbd-followup-section">
     <div class="fu-section-head">
@@ -3902,7 +3900,7 @@ function renderFollowUpWorkflowSection(r, extra = {}) {
       <textarea id="fu-sms-draft" class="fu-textarea fu-sms-textarea" rows="3" maxlength="320" placeholder="AI will draft a concise, empathetic SMS here once you analyze the committee message, or you can write one directly..." oninput="updateFollowUpSmsCounter()" ${canPersist ? '' : 'disabled'}>${esc(draftSmsValue)}</textarea>
       <div class="fu-sms-footer">
         <span class="fu-sms-chars" id="fu-sms-chars">${smsLen} / 320 chars${smsSegments ? ` • ${smsSegments} SMS` : ''}</span>
-        <button type="button" class="adm-btn adm-btn-send-sms" id="fu-send-btn" onclick="promptSendPatientSms('${esc(safeId)}')" ${(!canPersist || !r.patientPhone) ? 'disabled' : ''}>
+        <button type="button" class="adm-btn adm-btn-send-sms" id="fu-send-btn" onclick="promptSendPatientSms('${esc(safeId)}')" ${(!canPersist || !(r.patientFollowUpOptIn || r.patientPhone)) ? 'disabled' : ''}>
           <i class='bx bx-paper-plane'></i> ${r.followUpStatus === 'sent' ? 'Send Follow-Up SMS Again' : 'Review &amp; Send SMS to Patient'}
         </button>
       </div>
@@ -4001,7 +3999,7 @@ async function generateFollowUpBrief(feedbackId) {
     setFollowUpButtonsDisabled(false);
     const updated = feedbackResponses.find((item) => item.id === feedbackId);
     const sendBtn = $('fu-send-btn');
-    if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
+    if (sendBtn && updated && !updated.patientFollowUpOptIn && !updated.patientPhone) sendBtn.disabled = true;
   }
 }
 
@@ -4023,7 +4021,7 @@ async function markDiscussedAndAnalyze(feedbackId) {
     followUpBusy = false;
     setFollowUpButtonsDisabled(false);
     const sendBtn = $('fu-send-btn');
-    if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
+    if (sendBtn && updated && !updated.patientFollowUpOptIn && !updated.patientPhone) sendBtn.disabled = true;
 
     if (res.canSendSms && (res.draftSms || updated?.followUpSmsDraft)) {
       uiCraft()?.pulseConfirm($('fu-discuss-btn'), { tone: 'success' });
@@ -4072,7 +4070,7 @@ async function analyzeFollowUpResponse(feedbackId) {
     followUpBusy = false;
     setFollowUpButtonsDisabled(false);
     const sendBtn = $('fu-send-btn');
-    if (sendBtn && updated && !updated.patientPhone) sendBtn.disabled = true;
+    if (sendBtn && updated && !updated.patientFollowUpOptIn && !updated.patientPhone) sendBtn.disabled = true;
 
     if (res.canSendSms && (res.draftSms || updated?.followUpSmsDraft)) {
       uiCraft()?.pulseConfirm($('fu-analyze-btn'), { tone: 'info' });
@@ -4098,7 +4096,7 @@ async function promptSendPatientSms(feedbackId, options = {}) {
   if (!feedbackId || followUpBusy) return;
   const r = feedbackResponses.find((item) => item.id === feedbackId);
   if (!r) return;
-  if (!r.patientPhone) {
+  if (!(r.patientFollowUpOptIn || r.patientPhone)) {
     setFollowUpInlineStatus('This patient did not leave a phone number for SMS follow-up.', 'danger');
     return;
   }
@@ -4120,7 +4118,7 @@ async function promptSendPatientSms(feedbackId, options = {}) {
   const detailsHtml = `<div class="action-summary-card">
     <div class="action-summary-row">
       <span class="action-summary-label"><i class='bx bx-phone'></i> Patient Phone</span>
-      <span class="action-summary-val"><code>${esc(r.patientPhone)}</code> (${esc(langNames[r.l] || 'English')})</span>
+      <span class="action-summary-val">${r.patientPhone ? `<code>${esc(r.patientPhone)}</code>` : 'SMS follow-up opted in'} (${esc(langNames[r.l] || 'English')})</span>
     </div>
     <div class="action-summary-row">
       <span class="action-summary-label"><i class='bx bx-user-check'></i> Assigned To</span>

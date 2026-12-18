@@ -1097,6 +1097,7 @@ test('both feedback app and admin dashboard use logo.svg for the hospital logo',
   assert.match(signupHtml, /<video class="brand-reveal-video" src="logo-reveal\.mp4"/);
   vm.runInContext('adminLoading = true; admin()', context);
   assert.match(app.innerHTML, /<video class="brand-reveal-video" src="logo-reveal\.mp4"/);
+  assert.doesNotMatch(app.innerHTML, /Loading secure dashboard data/);
   assert.equal(fs.existsSync(frontendPath('logo-reveal.mp4')), true);
 });
 
@@ -1423,7 +1424,7 @@ test('dissatisfied submission shows optional patient follow-up phone card in EN/
   assert.equal(phonePayload.feedbackId, '11111111-1111-4111-8111-111111111111');
   assert.equal(phonePayload.phone, '0788123456');
   assert.match(app.innerHTML, /Follow-up number saved/);
-  assert.match(app.innerHTML, /\+25078\*\*\*\*456/);
+  assert.doesNotMatch(app.innerHTML, /\+25078\*\*\*\*456/);
 
   // Persisted across reload via loadCompletion()
   const savedCompletion = JSON.parse(storage.get('dmc_completed'));
@@ -1570,7 +1571,7 @@ test('committee detail modal renders AI brief, marks discussed, analyzes respons
 
   assert.equal(dialogEls['feedback-detail-dialog'].open, true);
   assert.match(dialogEls['feedback-detail-body'].innerHTML, /Committee Discussion, AI Brief/);
-  assert.match(dialogEls['feedback-detail-body'].innerHTML, /\+250788123456/);
+  assert.doesNotMatch(dialogEls['feedback-detail-body'].innerHTML, /\+250788123456/);
   assert.match(dialogEls['feedback-detail-body'].innerHTML, /Mark as Discussed/);
 
   // Mark as discussed & analyze -> automatically opens themed action-dialog prompting to send SMS!
@@ -1580,7 +1581,7 @@ test('committee detail modal renders AI brief, marks discussed, analyzes respons
 
   assert.equal(dialogEls['action-dialog'].open, true);
   assert.equal(dialogEls['action-dialog-title'].textContent, 'Send Follow-Up SMS to Patient?');
-  assert.match(dialogEls['action-dialog-details'].innerHTML, /\+250788123456/);
+  assert.doesNotMatch(dialogEls['action-dialog-details'].innerHTML, /\+250788123456/);
   assert.match(dialogEls['action-dialog-details'].innerHTML, /Dr\. Jane Uwimana/);
 
   // Confirm sending SMS inside the prompt dialog
